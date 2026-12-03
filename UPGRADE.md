@@ -2,6 +2,17 @@
 
 Versions not listed here need no action. Back up the database before upgrading.
 
+## Upgrading to 1.2.0
+
+### Clear the manipulation cache
+
+Cached file names now start with the original image name, so every image is generated again on its next render.
+Remove the files left by 1.1.0 once after upgrading:
+
+```bash
+php artisan image:clear
+```
+
 ## Upgrading to 1.1.0
 
 ### Clear the manipulation cache

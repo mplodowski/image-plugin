@@ -6,3 +6,5 @@ v1.1.0:
     - Allow the optimizer chain to run on a queue worker.
     - Add the image:clear command that removes cached manipulations.
     - Include the manipulation options in the cache key, so cached file names change once after upgrading.
+v1.2.0:
+    - Keep the original image name in front of the hash in cached file names, for SEO-friendly URLs.

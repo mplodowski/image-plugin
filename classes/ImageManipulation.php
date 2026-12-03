@@ -3,6 +3,7 @@
 namespace Renatio\Image\Classes;
 
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Renatio\Image\Jobs\OptimizeImageJob;
 use Renatio\Image\Models\Settings;
@@ -195,8 +196,16 @@ class ImageManipulation
         $info = pathinfo($this->originalImagePath);
 
         $extension = $manipulation === 'webp' ? 'webp' : $info['extension'];
+        $hash = $this->getFileHash($manipulation, $options);
 
-        return $dirPath.$this->getFileHash($manipulation, $options).".$extension";
+        return $dirPath.$this->buildFileName($info['filename'], $hash, $extension);
+    }
+
+    protected function buildFileName(string $originalName, string $hash, string $extension): string
+    {
+        $name = rtrim(substr(Str::slug($originalName), 0, 100), '-');
+
+        return ($name === '' ? $hash : "$name-$hash").".$extension";
     }
 
     protected function getImage(): Image

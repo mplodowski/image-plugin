@@ -271,6 +271,19 @@ describe('ImageManipulation Class', function () {
         });
     });
 
+    describe('cached file name', function () {
+        it('keeps the original file name in front of the hash', function (string $originalName, string $expected) {
+            $method = new ReflectionMethod($this->imageManipulation, 'buildFileName');
+
+            expect($method->invoke($this->imageManipulation, $originalName, 'abc123', 'jpg'))->toBe($expected);
+        })->with([
+            'plain name' => ['Hero Image_2024', 'hero-image-2024-abc123.jpg'],
+            'non-latin characters' => ['Zdjęcie główne', 'zdjecie-glowne-abc123.jpg'],
+            'nothing left after slugging' => ['---', 'abc123.jpg'],
+            'very long name' => [str_repeat('a', 99).' b', str_repeat('a', 99).'-abc123.jpg'],
+        ]);
+    });
+
     describe('URL parsing', function () {
         it('extracts path from full URL', function () {
             $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');

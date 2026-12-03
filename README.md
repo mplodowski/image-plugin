@@ -94,7 +94,7 @@ The Image plugin registers Twig filters that you can use directly in your templa
 
 ### Caching Strategy
 
-Cached file names are generated using MD5 hashing based on:
+The hash in cached file names is an MD5 of:
 - Original image path
 - Manipulation type
 - Manipulation parameters
@@ -478,10 +478,13 @@ storage/app/uploads/public/manipulations/
 
 ### Cache File Naming
 
-Files are named using MD5 hashes to ensure uniqueness:
+Files keep the original image name, so the URL stays readable for search engines, followed by an MD5 hash that keeps
+them unique:
 ```
-{md5_hash}.{extension}
+{original-name}-{md5_hash}.{extension}
 ```
+
+For example `images/Hero Image.jpg|greyscale` is cached as `hero-image-5d41402abc4b2a76b9719d911017c592.jpg`.
 
 The hash is generated from:
 - Original image path
