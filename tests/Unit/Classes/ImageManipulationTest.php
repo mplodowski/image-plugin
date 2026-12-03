@@ -280,7 +280,16 @@ describe('ImageManipulation Class', function () {
             'plain name' => ['Hero Image_2024', 'hero-image-2024-abc123.jpg'],
             'non-latin characters' => ['Zdjęcie główne', 'zdjecie-glowne-abc123.jpg'],
             'nothing left after slugging' => ['---', 'abc123.jpg'],
-            'very long name' => [str_repeat('a', 99).' b', str_repeat('a', 99).'-abc123.jpg'],
+            'very long name' => [str_repeat('a', 99) . ' b', str_repeat('a', 99) . '-abc123.jpg'],
+        ]);
+
+        it('does not stack hashes when filters are chained', function (string $path, string $expected) {
+            $method = new ReflectionMethod($this->imageManipulation, 'getOriginalName');
+
+            expect($method->invoke($this->imageManipulation, pathinfo($path)))->toBe($expected);
+        })->with([
+            'cached manipulation' => ['/storage/app/uploads/public/manipulations/photo-' . md5('a') . '-' . md5('b') . '.jpg', 'photo'],
+            'original image' => ['/storage/app/media/photo-' . md5('a') . '.jpg', 'photo-' . md5('a')],
         ]);
     });
 
