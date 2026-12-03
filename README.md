@@ -484,7 +484,8 @@ them unique:
 {original-name}-{md5_hash}.{extension}
 ```
 
-For example `images/Hero Image.jpg|greyscale` is cached as `hero-image-5d41402abc4b2a76b9719d911017c592.jpg`.
+For example `images/Hero_Image.jpg|greyscale` is cached as `hero-image-{md5_hash}.jpg`. Files uploaded through a
+file attachment are stored under a random disk name, so their cached copies carry that name instead.
 
 The hash is generated from:
 - Original image path

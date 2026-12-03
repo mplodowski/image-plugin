@@ -198,23 +198,30 @@ class ImageManipulation
         $extension = $manipulation === 'webp' ? 'webp' : $info['extension'];
         $hash = $this->getFileHash($manipulation, $options);
 
-        return $dirPath . $this->buildFileName($this->getOriginalName($info), $hash, $extension);
+        return $dirPath.$this->buildFileName($this->getOriginalName($info), $hash, $extension);
     }
 
     protected function getOriginalName(array $info): string
     {
-        $isCachedManipulation = trim($info['dirname'], '/') . '/' === trim($this->getManipulationsDirectory(), '/') . '/';
+        if ($this->normalizeDirectory($info['dirname']) !== $this->normalizeDirectory($this->getManipulationsDirectory())) {
+            return $info['filename'];
+        }
 
-        return $isCachedManipulation
-            ? preg_replace('/(-[0-9a-f]{32})+$/', '', $info['filename'])
-            : $info['filename'];
+        return preg_replace('/(^|-)[0-9a-f]{32}(-[0-9a-f]{32})*$/', '', $info['filename']);
+    }
+
+    protected function normalizeDirectory(string $directory): string
+    {
+        $path = base_path(preg_replace('#^(\./)+#', '', trim($directory, '/')));
+
+        return realpath($path) ?: rtrim($path, '/');
     }
 
     protected function buildFileName(string $originalName, string $hash, string $extension): string
     {
-        $name = rtrim(substr(Str::slug($originalName), 0, 100), '-');
+        $name = rtrim(Str::substr(Str::slug($originalName), 0, 100), '-');
 
-        return ($name === '' ? $hash : "$name-$hash") . ".$extension";
+        return ($name === '' ? $hash : "$name-$hash").".$extension";
     }
 
     protected function getImage(): Image
