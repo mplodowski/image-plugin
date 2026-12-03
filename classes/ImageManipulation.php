@@ -262,7 +262,7 @@ class ImageManipulation
             $options,
         );
 
-        return $path . '|' . $manipulation . '|' . implode('|', $serialized) . '|' . $modifiedAt;
+        return $path.'|'.$manipulation.'|'.implode('|', $serialized).'|'.$modifiedAt;
     }
 
     protected function setOriginalImagePath(?string $path): void

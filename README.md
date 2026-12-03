@@ -383,6 +383,20 @@ Get image height in pixels.
 <p>Aspect ratio: {{ aspectRatio }}%</p>
 ```
 
+### Get File Size
+
+Get image file size in bytes.
+
+**Parameters:** None
+
+**Returns:** int, or null when the file does not exist
+
+**Example:**
+```twig
+{% set bytes = 'images/photo.jpg'|get_file_size %}
+<p>File size: {{ (bytes / 1024)|number_format(1) }} KB</p>
+```
+
 ## Chaining Filters
 
 You can chain multiple filters together to create complex image manipulations:
