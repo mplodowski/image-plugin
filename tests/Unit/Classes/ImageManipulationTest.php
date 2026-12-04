@@ -215,6 +215,17 @@ describe('ImageManipulation Class', function () {
     });
 
     describe('configuration', function () {
+        it('keeps a trailing slash on the manipulations directory', function () {
+            $original = config('renatio.image::manipulations.directory');
+            config()->set('renatio.image::manipulations.directory', 'storage/app/uploads/public/manipulations');
+            $reflection = new ReflectionMethod($this->imageManipulation, 'getManipulationsDirectory');
+
+            $result = $reflection->invoke($this->imageManipulation);
+            config()->set('renatio.image::manipulations.directory', $original);
+
+            expect($result)->toBe('storage/app/uploads/public/manipulations/');
+        });
+
         it('uses default manipulations directory', function () {
             $reflection = new ReflectionMethod($this->imageManipulation, 'getManipulationsDirectory');
             $reflection->setAccessible(true);
@@ -307,6 +318,15 @@ describe('ImageManipulation Class', function () {
     });
 
     describe('URL parsing', function () {
+        it('decodes percent-encoded media URLs', function () {
+            $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');
+            $pathProperty = new ReflectionProperty($this->imageManipulation, 'originalImagePath');
+
+            $reflection->invoke($this->imageManipulation, 'https://example.com/storage/app/media/Hero%20Image%C4%85.jpg');
+
+            expect($pathProperty->getValue($this->imageManipulation))->toBe('/storage/app/media/Hero Imageą.jpg');
+        });
+
         it('extracts path from full URL', function () {
             $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');
             $reflection->setAccessible(true);
