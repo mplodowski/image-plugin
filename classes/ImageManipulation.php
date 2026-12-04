@@ -267,7 +267,9 @@ class ImageManipulation
 
     protected function setOriginalImagePath(?string $path): void
     {
-        $this->originalImagePath = $path ? (parse_url($path, PHP_URL_PATH) ?: null) : null;
+        $urlPath = $path ? parse_url($path, PHP_URL_PATH) : null;
+
+        $this->originalImagePath = $urlPath ? rawurldecode($urlPath) : null;
     }
 
     protected function originalImageExists(): bool
@@ -310,7 +312,7 @@ class ImageManipulation
 
     protected function getManipulationsDirectory(): string
     {
-        return (string) $this->setting('directory');
+        return rtrim((string) $this->setting('directory'), '/').'/';
     }
 
     protected function getDefaultWatermarkPath(): string
