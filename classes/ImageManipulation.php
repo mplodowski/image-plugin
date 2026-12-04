@@ -3,6 +3,7 @@
 namespace Renatio\Image\Classes;
 
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Renatio\Image\Jobs\OptimizeImageJob;
 use Renatio\Image\Models\Settings;
@@ -195,8 +196,32 @@ class ImageManipulation
         $info = pathinfo($this->originalImagePath);
 
         $extension = $manipulation === 'webp' ? 'webp' : $info['extension'];
+        $hash = $this->getFileHash($manipulation, $options);
 
-        return $dirPath.$this->getFileHash($manipulation, $options).".$extension";
+        return $dirPath.$this->buildFileName($this->getOriginalName($info), $hash, $extension);
+    }
+
+    protected function getOriginalName(array $info): string
+    {
+        if ($this->normalizeDirectory($info['dirname']) !== $this->normalizeDirectory($this->getManipulationsDirectory())) {
+            return $info['filename'];
+        }
+
+        return preg_replace('/(^|-)[0-9a-f]{32}(-[0-9a-f]{32})*$/', '', $info['filename']);
+    }
+
+    protected function normalizeDirectory(string $directory): string
+    {
+        $path = base_path(preg_replace('#^(\./)+#', '', trim($directory, '/')));
+
+        return realpath($path) ?: rtrim($path, '/');
+    }
+
+    protected function buildFileName(string $originalName, string $hash, string $extension): string
+    {
+        $name = rtrim(Str::substr(Str::slug($originalName), 0, 100), '-');
+
+        return ($name === '' ? $hash : "$name-$hash").".$extension";
     }
 
     protected function getImage(): Image

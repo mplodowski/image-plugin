@@ -271,6 +271,41 @@ describe('ImageManipulation Class', function () {
         });
     });
 
+    describe('cached file name', function () {
+        it('keeps the original file name in front of the hash', function (string $originalName, string $expected) {
+            $method = new ReflectionMethod($this->imageManipulation, 'buildFileName');
+
+            expect($method->invoke($this->imageManipulation, $originalName, 'abc123', 'jpg'))->toBe($expected);
+        })->with([
+            'plain name' => ['Hero Image_2024', 'hero-image-2024-abc123.jpg'],
+            'non-latin characters' => ['Zdjęcie główne', 'zdjecie-glowne-abc123.jpg'],
+            'nothing left after slugging' => ['---', 'abc123.jpg'],
+            'very long name' => [str_repeat('a', 99).' b', str_repeat('a', 99).'-abc123.jpg'],
+        ]);
+
+        it('does not stack hashes when filters are chained', function (string $path, string $expected) {
+            $method = new ReflectionMethod($this->imageManipulation, 'getOriginalName');
+
+            expect($method->invoke($this->imageManipulation, pathinfo($path)))->toBe($expected);
+        })->with([
+            'cached manipulation' => ['/storage/app/uploads/public/manipulations/photo-'.md5('a').'-'.md5('b').'.jpg', 'photo'],
+            'original image' => ['/storage/app/media/photo-'.md5('a').'.jpg', 'photo-'.md5('a')],
+            'cached manipulation without a name' => ['/storage/app/uploads/public/manipulations/'.md5('a').'.jpg', ''],
+        ]);
+
+        it('recognises a chained call when the directory setting is written differently', function () {
+            $original = config('renatio.image::manipulations.directory');
+            config()->set('renatio.image::manipulations.directory', './storage/app/uploads/public/manipulations');
+            $method = new ReflectionMethod($this->imageManipulation, 'getOriginalName');
+            $path = '/storage/app/uploads/public/manipulations/photo-'.md5('a').'.jpg';
+
+            $name = $method->invoke($this->imageManipulation, pathinfo($path));
+            config()->set('renatio.image::manipulations.directory', $original);
+
+            expect($name)->toBe('photo');
+        });
+    });
+
     describe('URL parsing', function () {
         it('extracts path from full URL', function () {
             $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');
