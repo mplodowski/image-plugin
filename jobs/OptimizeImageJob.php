@@ -8,17 +8,25 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
-use Renatio\Image\Classes\ImageManipulation;
+use Renatio\Image\Classes\ImageOptimizer;
 
 class OptimizeImageJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    use Dispatchable;
+    use InteractsWithQueue;
+    use Queueable;
+    use SerializesModels;
 
     public int $tries = 2;
 
-    public function __construct(public string $imagePath) {}
+    public ?int $quality = null;
 
-    public function handle(ImageManipulation $manipulation): void
+    public function __construct(public string $imagePath, ?int $quality = null)
+    {
+        $this->quality = $quality;
+    }
+
+    public function handle(ImageOptimizer $optimizer): void
     {
         if (! file_exists($this->imagePath)) {
             Log::warning('Queued optimization skipped: file missing', ['path' => $this->imagePath]);
@@ -26,6 +34,6 @@ class OptimizeImageJob implements ShouldQueue
             return;
         }
 
-        $manipulation->runOptimizer($this->imagePath);
+        $optimizer->optimize($this->imagePath, $this->quality);
     }
 }

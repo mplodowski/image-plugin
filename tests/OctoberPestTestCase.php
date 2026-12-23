@@ -2,6 +2,7 @@
 
 namespace Renatio\Image\Tests;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Mockery;
@@ -10,6 +11,7 @@ use October\Rain\Database\Pivot;
 use October\Tests\Concerns\InteractsWithAuthentication;
 use October\Tests\Concerns\PerformsMigrations;
 use October\Tests\Concerns\PerformsRegistrations;
+use System\Behaviors\SettingsModel;
 use Throwable;
 
 abstract class OctoberPestTestCase extends \TestCase
@@ -60,11 +62,14 @@ abstract class OctoberPestTestCase extends \TestCase
         $this->rollbackDatabaseTransaction();
 
         $this->flushModelEventListeners();
+
+        SettingsModel::clearInternalCache();
+        Cache::forget('system::settings.renatio_image_settings');
     }
 
     protected function usingInMemoryDatabase(): bool
     {
-        return config('database.connections.'.config('database.default').'.database') === ':memory:';
+        return config('database.connections.' . config('database.default') . '.database') === ':memory:';
     }
 
     protected function beginDatabaseTransaction(): void

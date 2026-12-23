@@ -1,14 +1,9 @@
 <?php
 
-use System\Classes\PluginManager;
+it('makes the filters available in Twig', function () {
+    $markup = '{{ image|crop(50, 40)|grayscale }} {{ image|get_width }}';
 
-describe('Plugin Registration', function () {
-    it('registers with October CMS and boots without errors', function () {
-        $pluginManager = PluginManager::instance();
-        $plugin = $pluginManager->findByIdentifier('Renatio.Image');
+    $output = app('twig.environment')->createTemplate($markup)->render(['image' => createImage('photo.jpg')]);
 
-        expect($pluginManager->hasPlugin('Renatio.Image'))->toBeTrue()
-            ->and($plugin)->not->toBeNull()
-            ->and(fn () => $plugin->boot())->not->toThrow(Exception::class);
-    });
+    expect($output)->toMatch('#/cache/photo-[0-9a-f]{32}\.jpg 200$#');
 });

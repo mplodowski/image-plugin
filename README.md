@@ -1,23 +1,19 @@
 # Image plugin
 
-Plugin provides powerful Twig filters for manipulating images on-the-fly with automatic caching and optimization.
-
-![OctoberCMS Image Plugin](https://via.placeholder.com/800x400.png?text=Image+Manipulation+Plugin)
+Twig filters for [October CMS](https://octobercms.com) that manipulate images on the fly, cache the result and optimize
+it. Built on [Spatie Image](https://github.com/spatie/image).
 
 ## Features
 
-* Easy-to-use Twig filters for image manipulation
-* Automatic caching of manipulated images
-* Built-in image optimization
-* WebP format conversion
-* Watermark support
-* Multiple image effects (blur, pixelate, greyscale, sepia, sharpen)
-* Color adjustments (brightness, contrast, gamma, colorize)
-* Quality control
-* Image dimension getters
-* Base64 encoding support
-* No backend UI required - works directly in templates
-* Based on robust [Spatie Image](https://github.com/spatie/image) package
+* Effects: `blur`, `pixelate`, `greyscale`, `sepia`, `sharpen`
+* Colors: `brightness`, `contrast`, `gamma`, `colorize`
+* Size: `fit`, `crop`, `canvas`
+* Text, watermark and background color
+* WebP conversion, quality and optimization with jpegoptim, pngquant, optipng, gifsicle and cwebp
+* Image width, height and file size, and Base64 encoding
+* Works with theme assets, media library images and file attachments
+* Cached files keep the original image name in the URL
+* Backend settings for the cache directory, optimization, text font and watermark
 
 ## Why is this a paid plugin?
 
@@ -44,7 +40,7 @@ Please check my other [plugins](https://octobercms.com/author/Renatio).
 
 ## Support
 
-Please use [GitHub Issues Page](https://github.com/mplodowski/image-plugin-public/issues) to report any issues
+Please use [GitHub Issues Page](https://github.com/mplodowski/image-plugin/issues) to report any issues
 with plugin.
 
 > Reviews should not be used for getting support, if you need support please use the Plugin support link.
@@ -56,777 +52,247 @@ from [www.flaticon.com](https://www.flaticon.com/).
 
 ## Requirements
 
-* October CMS v4.0 or higher
+* October CMS 4.0 or higher
 * PHP 8.2 or higher
-* GD or Imagick PHP extension
-* Composer
+* Imagick or GD extension (Imagick is used when both are installed)
 
 ## Installation
 
-### Via October CMS Marketplace
+- `php artisan plugin:install Renatio.Image`, or
+- `composer require renatio/image-plugin` followed by `php artisan october:migrate`.
 
-1. Navigate to **Settings** → **Updates & Plugins** in your October CMS backend
-2. Click **Install plugins**
-3. Search for "Renatio Image"
-4. Click **Install**
+## Upgrading
 
-### Via Composer
-
-```bash
-composer require renatio/image-plugin
-```
-
-After installation, run the migrations (although this plugin doesn't require database tables):
-
-```bash
-php artisan october:migrate
-```
-
-## How It Works
-
-The Image plugin registers Twig filters that you can use directly in your templates. When you apply a filter to an image:
-
-1. The plugin checks if a manipulated version already exists in the cache
-2. If not, it creates the manipulated image using the Spatie Image library
-3. The manipulated image is automatically optimized
-4. The result is saved to `storage/app/uploads/public/manipulations/`
-5. Subsequent requests serve the cached version for optimal performance
-
-### Caching Strategy
-
-The hash in cached file names is an MD5 of:
-- Original image path
-- Manipulation type
-- Manipulation parameters
-- Original file modification time
-
-This ensures that:
-- Cache is automatically invalidated when source images change
-- Different manipulations of the same image are cached separately
-- Cache files have unique, collision-free names
+Read the [upgrade guide](UPGRADE.md) before updating; versions not listed there need no action.
 
 ## Usage
 
-All filters are available in Twig templates. Simply pipe your image path through any filter:
-
-### Basic Example
+Pipe an image through a filter, or through several:
 
 ```twig
-{# Apply greyscale effect #}
-<img src="{{ 'path/to/image.jpg'|greyscale }}" alt="Greyscale image">
+<img src="{{ 'assets/images/hero.jpg'|theme|greyscale }}" alt="">
 
-{# Chain multiple filters #}
-<img src="{{ 'path/to/image.jpg'|brightness(20)|contrast(1.2)|sharpen(15) }}" alt="Enhanced image">
+<img src="{{ 'photos/hero.jpg'|media|fit(1200)|sharpen(15)|webp }}" alt="">
 ```
 
-### Responsive Images with WebP
+A filter accepts:
+
+- a URL of the site, such as the result of the `theme` and `media` filters,
+- a path relative to the project base, such as `themes/demo/assets/images/hero.jpg`,
+- a file attachment, such as `post.featured_image`.
+
+Pass the attachment itself rather than `post.featured_image.path`: its original file name is then used in the URL.
 
 ```twig
-<picture>
-    <source srcset="{{ 'assets/images/hero.jpg'|webp }}" type="image/webp">
-    <img src="{{ 'assets/images/hero.jpg' }}" alt="Hero image">
-</picture>
+<img src="{{ post.featured_image|fit(800, 600, 'crop')|webp }}" alt="{{ post.title }}">
 ```
 
-## Available Filters
+When an image does not exist or cannot be processed, the filter returns it unchanged and the reason is written to the
+October event log. A parameter out of range throws an exception, so the mistake is visible in the template.
+Protected attachments are returned unchanged, because the cached copy would be public.
 
-### Brightness
+## Filters
 
-Adjust image brightness.
+| Filter | Parameters |
+| --- | --- |
+| `brightness(level)` | -100 to 100 |
+| `contrast(level)` | -100 to 100 |
+| `gamma(value)` | 0.1 to 9.99, 1 leaves the image unchanged |
+| `colorize(red, green, blue)` | -100 to 100 each |
+| `blur(amount)` | 0 to 100 |
+| `pixelate(size)` | 1 to 1000, 50 by default |
+| `greyscale`, `grayscale` | |
+| `sepia` | |
+| `sharpen(amount)` | 0 to 100 |
+| `fit(width, height, mode)` | see [Fit](#fit) |
+| `crop(width, height, position)` | see [Crop](#crop) |
+| `canvas(width, height, position, color)` | see [Canvas and background](#canvas-and-background) |
+| `background(color)` | see [Canvas and background](#canvas-and-background) |
+| `text(text, options)` | see [Text](#text) |
+| `watermark(image, options)` | see [Watermark](#watermark) |
+| `webp` | |
+| `quality(level)` | 0 to 100 |
+| `optimize` | see [Optimization](#optimization) |
+| `base64(format, prefix)` | see [Base64](#base64) |
+| `get_width`, `get_height` | pixels, or null when the file is not an image |
+| `get_file_size` | bytes, or null when the file does not exist |
 
-**Parameters:**
-- `brightness` (int): Brightness level from -100 (darker) to +100 (brighter)
+Colors are written as `#ff0000`, `ff0000`, `rgb(255, 0, 0)` or `rgba(255, 0, 0, 0.5)`.
 
-**Example:**
+### Fit
+
+Scales the image. Without a height the proportions are kept.
+
 ```twig
-{# Increase brightness #}
-<img src="{{ 'images/dark-photo.jpg'|brightness(30) }}">
-
-{# Decrease brightness #}
-<img src="{{ 'images/bright-photo.jpg'|brightness(-20) }}">
+{{ image|fit(800) }}
+{{ image|fit(800, 600, 'crop') }}
 ```
 
-### Contrast
+| Mode | Result |
+| --- | --- |
+| `contain` | Fits within the size, enlarging a smaller image (default) |
+| `max` | Fits within the size, never enlarges |
+| `fill` | Like `max`, with white margins up to the exact size |
+| `fill-max` | Like `contain`, with white margins up to the exact size; needs a height |
+| `stretch` | Exact size, ignores the proportions |
+| `crop` | Exact size, cuts off what does not fit |
 
-Adjust image contrast.
+October's own `resize` filter returns an address that is processed on the first visit. To pipe it into the filters of
+this plugin, add the `force` option: `image|resize(800, null, {force: true})|greyscale`.
 
-**Parameters:**
-- `level` (float): Contrast level. Use values like 0.5 (low contrast), 1.0 (normal), 1.5 (high contrast)
+### Crop
 
-**Example:**
+Cuts out a part of the image without scaling it.
+
 ```twig
-<img src="{{ 'images/photo.jpg'|contrast(1.3) }}">
+{{ image|crop(400, 300, 'top-left') }}
 ```
 
-### Gamma
+Positions: `top-left`, `top`, `top-right`, `left`, `center` (default), `right`, `bottom-left`, `bottom`, `bottom-right`.
 
-Adjust image gamma correction.
+### Canvas and background
 
-**Parameters:**
-- `gamma` (float): Gamma value. Typical range: 0.1 to 3.0
+`canvas` changes the size of the canvas without scaling the image, for example for social media images. The position is
+one of those listed for `crop`; the defaults are `center` and `#ffffff`.
 
-**Example:**
 ```twig
-<img src="{{ 'images/photo.jpg'|gamma(1.5) }}">
+{{ image|fit(1200, 630, 'max')|canvas(1200, 630, 'center', '#003366') }}
 ```
 
-### Colorize
+`background` fills transparent areas with a color:
 
-Apply color tint to image.
-
-**Parameters:**
-- `red` (int): Red channel adjustment (-255 to +255)
-- `green` (int): Green channel adjustment (-255 to +255)
-- `blue` (int): Blue channel adjustment (-255 to +255)
-
-**Example:**
 ```twig
-{# Add red tint #}
-<img src="{{ 'images/photo.jpg'|colorize(100, 0, 0) }}">
-
-{# Add sepia-like tint #}
-<img src="{{ 'images/photo.jpg'|colorize(100, 50, -50) }}">
+{{ 'assets/images/logo.png'|theme|background('#ffffff')|webp }}
 ```
 
-### Blur
+### Text
 
-Apply blur effect to image.
-
-**Parameters:**
-- `blur` (int): Blur amount (0-100, higher values = more blur)
-
-**Example:**
 ```twig
-<img src="{{ 'images/background.jpg'|blur(15) }}">
+{{ image|text('Sale -50%', {size: 64, color: 'ffffff', x: 40, y: 100}) }}
 ```
 
-### Pixelate
+| Option | Default | |
+| --- | --- | --- |
+| `size` | 48 | Font size |
+| `color` | `ffffff` | |
+| `x` | 20 | Left edge of the text |
+| `y` | `size` + 20 | Baseline of the first line, not its top |
+| `width` | 0 | Wraps the text to this width; 0 does not wrap |
+| `angle` | 0 | Degrees: clockwise with Imagick, counter-clockwise with GD |
+| `font` | from the settings | TTF or OTF file |
 
-Apply pixelation effect to image.
-
-**Parameters:**
-- `pixelate` (int, optional): Pixel block size. Default: 50
-
-**Example:**
-```twig
-{# Default pixelation #}
-<img src="{{ 'images/photo.jpg'|pixelate }}">
-
-{# Custom pixel size #}
-<img src="{{ 'images/photo.jpg'|pixelate(20) }}">
-```
-
-### Greyscale
-
-Convert image to greyscale (black and white).
-
-**Parameters:** None
-
-**Example:**
-```twig
-<img src="{{ 'images/color-photo.jpg'|greyscale }}">
-```
-
-**Alternative spelling:**
-```twig
-<img src="{{ 'images/color-photo.jpg'|grayscale }}">
-```
-
-### Sepia
-
-Apply sepia tone effect to image.
-
-**Parameters:** None
-
-**Example:**
-```twig
-<img src="{{ 'images/photo.jpg'|sepia }}">
-```
-
-### Sharpen
-
-Sharpen image details.
-
-**Parameters:**
-- `amount` (float): Sharpening amount (typical range: 10-50)
-
-**Example:**
-```twig
-<img src="{{ 'images/blurry-photo.jpg'|sharpen(25) }}">
-```
+The size is in pixels with Imagick and in points with GD, where the text is about a third larger. The plugin ships
+[Inter](https://rsms.me/inter/) Bold, licensed under the [SIL Open Font License](assets/fonts/inter/OFL.txt).
 
 ### Watermark
 
-Add watermark image overlay.
-
-**Parameters:**
-- `watermarkImage` (string, optional): Path to watermark image. Default: `themes/demo/assets/images/watermark.png`
-- `options` (array, optional): Additional watermark options (position, opacity, etc.)
-
-**Example:**
 ```twig
-{# Use default watermark #}
-<img src="{{ 'images/photo.jpg'|watermark }}">
+{{ image|watermark('assets/images/logo.png'|theme) }}
 
-{# Use custom watermark #}
-<img src="{{ 'images/photo.jpg'|watermark('assets/images/logo.png') }}">
+{{ image|watermark(null, {position: 'top-left', alpha: 60, width: 20, size_unit: 'percent'}) }}
 ```
 
-**Note:** Watermark positioning options are currently being developed. The watermark will be placed according to Spatie Image defaults.
+Without an image the default watermark from the settings is used; set it first, the plugin does not ship one. Options
+left out are also taken from the settings:
+
+| Option | Default | |
+| --- | --- | --- |
+| `position` | `bottom-right` | One of the positions listed for `crop` |
+| `padding_x`, `padding_y` | 10 | Distance from the edges |
+| `padding_unit` | `pixel` | `pixel` or `percent` |
+| `width`, `height` | 0 | 0 keeps the native size |
+| `size_unit` | `pixel` | `pixel` or `percent` |
+| `fit` | `contain` | `contain`, `max`, `fill`, `stretch` or `crop`, when both width and height are set |
+| `alpha` | 100 | Opacity from 0 to 100 |
 
 ### WebP
 
-Convert image to WebP format for better compression and web performance.
-
-**Parameters:** None
-
-**Example:**
 ```twig
-{# Simple conversion #}
-<img src="{{ 'images/photo.jpg'|webp }}">
-
-{# Use in picture element for progressive enhancement #}
 <picture>
-    <source srcset="{{ 'images/hero.jpg'|webp }}" type="image/webp">
-    <source srcset="{{ 'images/hero.jpg' }}" type="image/jpeg">
-    <img src="{{ 'images/hero.jpg' }}" alt="Hero image">
+    <source srcset="{{ image|webp }}" type="image/webp">
+    <img src="{{ image }}" alt="">
 </picture>
-```
-
-### Optimize
-
-Optimize image file size without quality loss using image optimizers.
-
-**Parameters:** None
-
-**Example:**
-```twig
-<img src="{{ 'images/large-photo.jpg'|optimize }}">
-```
-
-**Note:** This filter uses the Spatie Image Optimizer package which requires system-level optimizer binaries (optipng, pngquant, jpegoptim, etc.). See [Installation Requirements](#optimizer-installation) for details.
-
-### Quality
-
-Adjust image quality (compression level).
-
-**Parameters:**
-- `quality` (int): Quality level (1-100, where 100 is highest quality/largest file size)
-
-**Example:**
-```twig
-{# High quality for important images #}
-<img src="{{ 'images/portfolio-item.jpg'|quality(90) }}">
-
-{# Lower quality for thumbnails #}
-<img src="{{ 'images/thumbnail.jpg'|quality(70) }}">
 ```
 
 ### Base64
 
-Encode image as Base64 data URI for embedding directly in HTML.
-
-**Parameters:**
-- `imageFormat` (string, optional): Output format ('jpeg', 'png', 'gif', 'webp'). Default: 'jpeg'
-- `prefixWithFormat` (bool, optional): Include data URI prefix. Default: true
-
-**Example:**
-```twig
-{# Inline image as data URI #}
-<img src="{{ 'images/small-icon.png'|base64 }}" alt="Icon">
-
-{# Specify format #}
-<img src="{{ 'images/logo.png'|base64('png') }}" alt="Logo">
-
-{# Without data URI prefix (for CSS or other uses) #}
-{% set imageData = 'images/icon.png'|base64('png', false) %}
-```
-
-**Best Practice:** Only use Base64 encoding for small images (icons, small logos) to avoid bloating your HTML.
-
-### Get Width
-
-Get image width in pixels.
-
-**Parameters:** None
-
-**Returns:** int
-
-**Example:**
-```twig
-{% set imageWidth = 'images/photo.jpg'|get_width %}
-<p>Image width: {{ imageWidth }}px</p>
-
-{# Use in conditional logic #}
-{% if 'images/photo.jpg'|get_width > 1200 %}
-    <p>This is a large image</p>
-{% endif %}
-```
-
-### Get Height
-
-Get image height in pixels.
-
-**Parameters:** None
-
-**Returns:** int
-
-**Example:**
-```twig
-{% set imageHeight = 'images/photo.jpg'|get_height %}
-<p>Image height: {{ imageHeight }}px</p>
-
-{# Calculate aspect ratio #}
-{% set width = 'images/photo.jpg'|get_width %}
-{% set height = 'images/photo.jpg'|get_height %}
-{% set aspectRatio = (height / width * 100)|round(2) %}
-<p>Aspect ratio: {{ aspectRatio }}%</p>
-```
-
-### Get File Size
-
-Get image file size in bytes.
-
-**Parameters:** None
-
-**Returns:** int, or null when the file does not exist
-
-**Example:**
-```twig
-{% set bytes = 'images/photo.jpg'|get_file_size %}
-<p>File size: {{ (bytes / 1024)|number_format(1) }} KB</p>
-```
-
-## Chaining Filters
-
-You can chain multiple filters together to create complex image manipulations:
+Returns a data URI for embedding a small image in the page. The default format is `jpeg`, which has no transparency, so
+pass `png` or `webp` for images that need it. The second parameter set to `false` leaves out the `data:` prefix.
 
 ```twig
-{# Create a vintage photo effect #}
-<img src="{{ 'images/photo.jpg'|sepia|contrast(0.8)|brightness(10)|sharpen(15) }}">
-
-{# Optimize and convert to WebP #}
-<img src="{{ 'images/photo.jpg'|optimize|webp }}">
-
-{# Create blurred background image #}
-<div style="background-image: url({{ 'images/bg.jpg'|blur(30)|brightness(-20) }})">
-    Content here
-</div>
+<img src="{{ 'assets/images/icon.png'|theme|base64('png') }}" alt="">
 ```
 
-**Performance Note:** Each filter in the chain creates a new manipulation. The plugin caches the final result, so chained filters don't impact runtime performance on subsequent requests.
-
-## Advanced Examples
-
-### Responsive Product Images
+### Dimensions
 
 ```twig
-{# Product image with optimization #}
-<div class="product-image">
-    <picture>
-        <source srcset="{{ product.image|quality(85)|webp }}" type="image/webp">
-        <img src="{{ product.image|quality(85) }}" alt="{{ product.name }}">
-    </picture>
-</div>
+<img src="{{ image }}" width="{{ image|get_width }}" height="{{ image|get_height }}" alt="" loading="lazy">
+
+{{ (image|get_file_size / 1024)|number_format(1) }} KB
 ```
 
-### Hero Section with Blurred Background
+## Cache
 
-```twig
-<section class="hero" style="background-image: url({{ 'images/hero.jpg'|blur(10)|brightness(-15) }})">
-    <div class="hero-content">
-        <h1>Welcome</h1>
-    </div>
-</section>
-```
+Processed images are saved in `storage/app/uploads/public/manipulations` as `{original-name}-{hash}.{extension}`. An
+image is generated again when the source file, the watermark file or a parameter changes. Each filter in a chain saves
+its own file.
 
-### Image Gallery with Greyscale Hover Effect
-
-```twig
-{% for image in gallery.images %}
-    <div class="gallery-item">
-        <img src="{{ image.path|greyscale }}"
-             data-color="{{ image.path }}"
-             alt="{{ image.title }}"
-             onmouseover="this.src=this.dataset.color"
-             onmouseout="this.src='{{ image.path|greyscale }}'">
-    </div>
-{% endfor %}
-```
-
-### Portfolio Grid with Watermarks
-
-```twig
-<div class="portfolio-grid">
-    {% for item in portfolio.items %}
-        <div class="portfolio-item">
-            <img src="{{ item.image|watermark('assets/images/logo.png')|quality(90) }}"
-                 alt="{{ item.title }}">
-        </div>
-    {% endfor %}
-</div>
-```
-
-### Dynamic Image Dimensions
-
-```twig
-{% set imagePath = 'images/product.jpg' %}
-{% set width = imagePath|get_width %}
-{% set height = imagePath|get_height %}
-
-<img src="{{ imagePath }}"
-     width="{{ width }}"
-     height="{{ height }}"
-     alt="Product"
-     loading="lazy">
-```
-
-## Storage and Caching
-
-### Cache Location
-
-Manipulated images are stored in:
-```
-storage/app/uploads/public/manipulations/
-```
-
-### Cache File Naming
-
-Files keep the original image name, so the URL stays readable for search engines, followed by an MD5 hash that keeps
-them unique:
-```
-{original-name}-{md5_hash}.{extension}
-```
-
-For example `images/Hero_Image.jpg|greyscale` is cached as `hero-image-{md5_hash}.jpg`. Files uploaded through a
-file attachment are stored under a random disk name, so their cached copies carry that name instead.
-
-The hash is generated from:
-- Original image path
-- Manipulation type
-- Manipulation parameters
-- Source file modification time
-
-### Cache Invalidation
-
-The cache is automatically invalidated when:
-- The source image is modified (detected via file modification time)
-- You manually delete the cached files
-
-### Manual Cache Clearing
-
-To clear the image manipulation cache:
+Old files are not removed automatically. Clear the cache with:
 
 ```bash
-# Remove all manipulated images
-rm -rf storage/app/uploads/public/manipulations/*
+php artisan image:clear
 ```
 
-Or create a backend controller action:
+Clear it also after changing the optimization settings, which apply only to newly generated images.
 
-```php
-use Illuminate\Support\Facades\File;
+## Settings
 
-public function clearImageCache()
-{
-    $path = storage_path('app/uploads/public/manipulations');
+Go to *Settings > System > Image* (permission *Manage image plugin settings*). Saved settings take precedence over
+`config/manipulations.php`; to change the defaults instead, copy that file to `config/renatio/image/manipulations.php`.
 
-    if (File::isDirectory($path)) {
-        File::deleteDirectory($path, true);
-        File::makeDirectory($path);
-    }
+## Optimization
 
-    Flash::success('Image cache cleared successfully');
-}
-```
-
-## Configuration
-
-Currently, the plugin uses hardcoded defaults. Configuration options may be added in future versions for:
-
-- Cache directory path
-- Optimization timeout (currently 120 seconds)
-- Global optimization toggle
-- Default watermark image path
-- Default quality settings
-
-## Optimizer Installation
-
-The `optimize` filter requires system-level image optimizer binaries to be installed on your server.
-
-### Ubuntu/Debian
+By default every generated image is optimized with the programs installed on the server; missing ones are skipped.
+Turn off *Optimize after manipulation* to optimize only the images piped through `optimize`.
 
 ```bash
+# Ubuntu, Debian
 sudo apt-get install jpegoptim optipng pngquant gifsicle webp
-```
 
-### macOS (via Homebrew)
-
-```bash
+# macOS
 brew install jpegoptim optipng pngquant gifsicle webp
 ```
 
-### Windows
-
-Download and install optimizers manually, or use tools like Chocolatey:
-
-```powershell
-choco install jpegoptim optipng pngquant gifsicle webp
-```
-
-### Verify Installation
-
-Check if optimizers are available:
-
-```bash
-which jpegoptim optipng pngquant gifsicle cwebp
-```
-
-For more details, see [Spatie Image Optimizer documentation](https://github.com/spatie/image-optimizer).
-
-## Troubleshooting
-
-### Images not appearing after applying filters
-
-**Possible causes:**
-1. Source image path is incorrect
-2. GD or Imagick extension not installed
-3. Insufficient disk space
-4. Permission issues with storage directory
-
-**Solutions:**
-```bash
-# Check if GD is installed
-php -m | grep -i gd
-
-# Check if Imagick is installed
-php -m | grep -i imagick
-
-# Fix storage permissions
-chmod -R 775 storage/app/uploads/public/manipulations/
-chown -R www-data:www-data storage/app/uploads/public/manipulations/
-```
-
-### "File not found" errors
-
-**Problem:** The plugin can't find the source image.
-
-**Solution:** Always use paths relative to your October CMS base directory:
-
-```twig
-{# ✅ Correct #}
-<img src="{{ 'themes/mytheme/assets/images/photo.jpg'|blur(10) }}">
-
-{# ❌ Incorrect - absolute path #}
-<img src="{{ '/var/www/html/themes/mytheme/assets/images/photo.jpg'|blur(10) }}">
-```
-
-### Filter returns original image unchanged
-
-**Possible causes:**
-1. Exception occurred during processing (silently caught)
-2. Source file doesn't exist
-3. Image manipulation failed
-
-**Debug:**
-Enable October CMS debug mode in `config/app.php`:
-
-```php
-'debug' => true,
-```
-
-Check October CMS log files:
-```bash
-tail -f storage/logs/system.log
-```
-
-### Optimized images not smaller
-
-**Problem:** The `optimize` filter doesn't reduce file size significantly.
-
-**Possible causes:**
-1. Optimizers not installed on the system
-2. Images already optimized
-3. Optimizer binaries not in system PATH
-
-**Solution:**
-Verify optimizers are installed (see [Optimizer Installation](#optimizer-installation)).
-
-### Watermark not appearing
-
-**Problem:** Watermark filter doesn't show the watermark.
-
-**Possible causes:**
-1. Watermark image path is incorrect
-2. Watermark image doesn't exist
-3. Watermark positioning options need to be configured
-
-**Solution:**
-```twig
-{# Verify watermark file exists #}
-{% if 'themes/demo/assets/images/watermark.png'|file_exists %}
-    <img src="{{ 'images/photo.jpg'|watermark('themes/demo/assets/images/watermark.png') }}">
-{% endif %}
-```
-
-### High memory usage
-
-**Problem:** Image manipulation causes memory errors.
-
-**Possible causes:**
-1. Processing very large images
-2. PHP memory limit too low
-
-**Solutions:**
-
-Increase PHP memory limit in `php.ini`:
-```ini
-memory_limit = 256M
-```
-
-Or temporarily in your code:
-```php
-ini_set('memory_limit', '256M');
-```
-
-Consider resizing large images before applying filters:
-```twig
-{# Use October's |resize filter first #}
-<img src="{{ 'images/huge-photo.jpg'|resize(1920, 1080)|blur(10) }}">
-```
-
-### WebP conversion not working
-
-**Problem:** WebP filter doesn't convert images.
-
-**Possible causes:**
-1. GD or Imagick doesn't support WebP
-2. WebP libraries not installed
-
-**Solutions:**
-
-Verify WebP support:
-```bash
-# For GD
-php -r "var_dump(function_exists('imagewebp'));"
-
-# For Imagick
-php -r "var_dump(in_array('WEBP', \Imagick::queryFormats()));"
-```
-
-Install WebP libraries:
-```bash
-# Ubuntu/Debian
-sudo apt-get install libwebp-dev
-
-# Rebuild PHP with WebP support or install/enable imagick extension
-```
-
-### Permission denied errors
-
-**Problem:** Can't write to cache directory.
-
-**Solution:**
-```bash
-# Create directory if it doesn't exist
-mkdir -p storage/app/uploads/public/manipulations
-
-# Set correct permissions
-chmod -R 775 storage/app/uploads/public/manipulations/
-chown -R www-data:www-data storage/app/uploads/public/manipulations/
-
-# For development (less secure, don't use in production)
-chmod -R 777 storage/app/uploads/public/manipulations/
-```
-
-## Testing
-
-The plugin includes comprehensive tests using Pest PHP.
-
-### Running Tests
-
-```bash
-# Run all Image plugin tests
-php artisan test --testsuite="Image Plugin"
-
-# Run specific test file
-php artisan test plugins/renatio/image/tests/Unit/Classes/ImageManipulationTest.php
-
-# Run with coverage
-php artisan test --testsuite="Image Plugin" --coverage
-```
-
-For detailed testing documentation, see [tests/README.md](tests/README.md).
-
-## Performance Considerations
-
-### Best Practices
-
-1. **Use appropriate quality settings**: Balance file size and visual quality
-   ```twig
-   {# Good for web #}
-   <img src="{{ image|quality(85) }}">
-   ```
-
-2. **Chain filters efficiently**: Order filters to minimize processing
-   ```twig
-   {# Optimize last #}
-   <img src="{{ image|brightness(10)|contrast(1.2)|optimize }}">
-   ```
-
-3. **Leverage caching**: The first request processes the image; subsequent requests serve from cache
-
-4. **Use WebP for modern browsers**: Significantly smaller file sizes
-   ```twig
-   <picture>
-       <source srcset="{{ image|webp }}" type="image/webp">
-       <img src="{{ image }}" alt="Fallback">
-   </picture>
-   ```
-
-5. **Avoid processing very large images**: Resize before manipulating if possible
-
-### Cache Performance
-
-- **First request**: ~100-500ms (depending on image size and manipulations)
-- **Cached requests**: ~1-5ms (serving static files)
-- **Storage impact**: Manipulated images are stored permanently until cache is cleared
-
-## API Usage (PHP)
-
-While designed for Twig templates, you can use the ImageManipulation class directly in PHP:
+- The programs are looked up on the system PATH. If PHP does not see them, set `IMAGE_OPTIMIZER_PATH` in `.env`, e.g.
+  `/opt/homebrew/bin` on Apple Silicon.
+- The *Optimizer quality* setting (80 by default) caps the quality of every image, except in the `quality` filter, which
+  uses its own value. Use `quality` as the last filter in a chain, because the next one optimizes the image again.
+- With *Queue optimization* the page gets the unoptimized image at once and a queue worker optimizes it later.
+
+## Usage in PHP
+
+Every filter is a method of `ImageManipulation`:
 
 ```php
 use Renatio\Image\Classes\ImageManipulation;
 
-$imageManipulation = new ImageManipulation();
+$manipulation = new ImageManipulation;
 
-// Apply brightness
-$brightImage = $imageManipulation->brightness('path/to/image.jpg', 30);
-
-// Apply blur
-$blurredImage = $imageManipulation->blur('path/to/image.jpg', 20);
-
-// Get image dimensions
-$width = $imageManipulation->getWidth('path/to/image.jpg');
-$height = $imageManipulation->getHeight('path/to/image.jpg');
-
-// Convert to WebP
-$webpImage = $imageManipulation->webp('path/to/image.jpg');
+$url = $manipulation->webp($manipulation->fit($post->featured_image, 800));
+$width = $manipulation->getWidth('themes/demo/assets/images/hero.jpg');
 ```
 
-## Credits
+## Troubleshooting
 
-This plugin is built on top of these excellent packages:
+- **The image is returned unchanged**: check *Settings > Logs > Event Log* for "Image manipulation failed".
+- **Memory errors on large images**: scale the image down first with `fit`, or raise `memory_limit` in `php.ini`.
+- **`webp` does nothing**: check that Imagick or GD supports it with `php -r "print_r(gd_info());"` or
+  `php -r "print_r(Imagick::queryFormats('WEBP'));"`.
 
-- [Spatie Image](https://github.com/spatie/image) - Image manipulation library
-- [Spatie Image Optimizer](https://github.com/spatie/image-optimizer) - Image optimization
-- [Intervention Image](https://image.intervention.io/) - Underlying image processing (used by Spatie Image)
+## Changelog
+
+See the version history on the [plugin page](https://octobercms.com/plugin/renatio-image).
 
 ## License
 
 This is a proprietary commercial plugin. License is granted per October CMS installation.
-
-## Changelog
-
-See [UPGRADE.md](UPGRADE.md) for version history and upgrade notes.

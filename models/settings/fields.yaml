@@ -12,6 +12,13 @@ tabs:
             type: text
             span: full
 
+        text_font:
+            tab: renatio.image::lang.settings.tab.general
+            label: renatio.image::lang.settings.field.text_font
+            comment: renatio.image::lang.settings.field.text_font_comment
+            type: text
+            span: full
+
         optimize_after_manipulation:
             tab: renatio.image::lang.settings.tab.optimization
             label: renatio.image::lang.settings.field.optimize_after_manipulation
@@ -143,4 +150,3 @@ tabs:
                 fill: renatio.image::lang.settings.option.fit.fill
                 stretch: renatio.image::lang.settings.option.fit.stretch
                 crop: renatio.image::lang.settings.option.fit.crop
-                fill-max: renatio.image::lang.settings.option.fit.fill_max

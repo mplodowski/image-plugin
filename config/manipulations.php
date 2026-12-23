@@ -5,8 +5,11 @@ return [
     // Directory where manipulated images are cached. Relative to the project base path.
     'directory' => 'storage/app/uploads/public/manipulations/',
 
-    // Default watermark image path used by the `watermark` filter when no image is passed.
-    'watermark' => themes_path('demo/assets/images/watermark.png'),
+    // Font used by the `text` filter. Relative to the project base path.
+    'text_font' => 'plugins/renatio/image/assets/fonts/inter/Inter-Bold.ttf',
+
+    // Watermark used by the `watermark` filter when no image is passed. Relative to the project base path.
+    'watermark' => 'themes/demo/assets/images/watermark.png',
 
     // Default watermark position. See Spatie\Image\Enums\AlignPosition for all allowed values.
     'watermark_position' => 'bottom-right',
@@ -45,6 +48,7 @@ return [
     'strip_metadata' => true,
 
     // Quality target (0-100) passed to jpegoptim, pngquant, cwebp and avifenc during optimization.
+    // The `quality` filter uses its own value instead.
     'optimizer_quality' => 80,
 
     // Path to the directory containing optimizer binaries (jpegoptim, cwebp, optipng, pngquant).

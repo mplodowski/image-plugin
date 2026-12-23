@@ -6,4 +6,10 @@ v1.1.0:
     - Allow the optimizer chain to run on a queue worker.
     - Add the image:clear command that removes cached manipulations.
     - Include the manipulation options in the cache key, so cached file names change once after upgrading.
-v1.2.0: Keep the original image name in cached file names.
+v1.2.0:
+    - Add the fit, crop, canvas, background and text filters.
+    - Accept file attachments and use their original name in the URL.
+    - Keep the original image name in cached file names.
+    - Make the quality and optimize filters follow the requested quality and the settings.
+    - Clear only the images created by the plugin with image:clear.
+    - Add Polish translations.

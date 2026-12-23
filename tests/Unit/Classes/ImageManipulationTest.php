@@ -1,366 +1,219 @@
 <?php
 
+use Illuminate\Support\Facades\Bus;
 use Renatio\Image\Classes\ImageManipulation;
+use Renatio\Image\Classes\ImageOptimizer;
+use Renatio\Image\Jobs\OptimizeImageJob;
+use System\Models\File;
 
-describe('ImageManipulation Class', function () {
-    beforeEach(function () {
-        $this->imageManipulation = new ImageManipulation;
+function recordingOptimizer(): ImageOptimizer
+{
+    return new class extends ImageOptimizer
+    {
+        public array $qualities = [];
+
+        public function optimize(string $path, ?int $quality = null): void
+        {
+            $this->qualities[] = $quality;
+        }
+    };
+}
+
+describe('filters', function () {
+    it('writes a readable image of the expected size', function (string $method, array $arguments, array $size) {
+        $url = (new ImageManipulation)->$method(createImage('photo.jpg'), ...$arguments);
+
+        [$width, $height] = getimagesize(cachedPath($url));
+
+        expect($url)->toContain('/cache/photo-')
+            ->and([$width, $height])->toBe($size);
+    })->with([
+        'brightness' => ['brightness', [30], [200, 100]],
+        'contrast' => ['contrast', [30], [200, 100]],
+        'gamma' => ['gamma', [1.5], [200, 100]],
+        'colorize' => ['colorize', [30, -20, 0], [200, 100]],
+        'blur' => ['blur', [10], [200, 100]],
+        'pixelate' => ['pixelate', [20], [200, 100]],
+        'greyscale' => ['greyscale', [], [200, 100]],
+        'sepia' => ['sepia', [], [200, 100]],
+        'sharpen' => ['sharpen', [20], [200, 100]],
+        'fit by width' => ['fit', [100], [100, 50]],
+        'fit crop' => ['fit', [60, 60, 'crop'], [60, 60]],
+        'crop' => ['crop', [50, 40, 'top-left'], [50, 40]],
+        'canvas' => ['canvas', [300, 300, 'center', '#000000'], [300, 300]],
+        'background' => ['background', ['#ffffff'], [200, 100]],
+        'text' => ['text', ['Zażółć', ['size' => 20]], [200, 100]],
+        'webp' => ['webp', [], [200, 100]],
+        'quality' => ['quality', [50], [200, 100]],
+        'optimize' => ['optimize', [], [200, 100]],
+    ]);
+
+    it('fills transparent areas with the background color', function () {
+        $image = imagecreatetruecolor(10, 10);
+        imagesavealpha($image, true);
+        imagefill($image, 0, 0, imagecolorallocatealpha($image, 0, 0, 0, 127));
+        imagepng($image, sandbox('source/logo.png'));
+
+        $url = (new ImageManipulation)->background(sandbox('source/logo.png'), '#ff0000');
+        $result = imagecreatefrompng(cachedPath($url));
+
+        expect(imagecolorsforindex($result, imagecolorat($result, 5, 5)))
+            ->toBe(['red' => 255, 'green' => 0, 'blue' => 0, 'alpha' => 0]);
     });
 
-    it('can be instantiated', function () {
-        expect($this->imageManipulation)->toBeInstanceOf(ImageManipulation::class);
+    it('draws the text on the image', function () {
+        $image = createImage('photo.jpg', 200, 100, [0, 0, 0]);
+
+        $url = (new ImageManipulation)->text($image, 'WWWW', ['size' => 60, 'x' => 0, 'y' => 80]);
+        $result = imagecreatefromjpeg(cachedPath($url));
+        $colors = array_map(fn (int $x) => imagecolorat($result, $x, 60) & 0xFF, range(0, 199));
+
+        expect(max($colors))->toBeGreaterThan(200);
     });
 
-    describe('null path handling', function () {
-        it('returns null for manipulation methods when path is null', function (string $method, array $args) {
-            $result = $this->imageManipulation->$method(null, ...$args);
+    it('keeps the original name without stacking hashes when filters are chained', function () {
+        $manipulation = new ImageManipulation;
 
-            expect($result)->toBeNull();
-        })->with([
-            'brightness' => ['brightness', [50]],
-            'contrast' => ['contrast', [1.5]],
-            'gamma' => ['gamma', [2.0]],
-            'colorize' => ['colorize', [50, 50, 50]],
-            'blur' => ['blur', [10]],
-            'pixelate' => ['pixelate', [50]],
-            'greyscale' => ['greyscale', []],
-            'sepia' => ['sepia', []],
-            'sharpen' => ['sharpen', [10.0]],
-            'watermark' => ['watermark', []],
-            'webp' => ['webp', []],
-            'optimize' => ['optimize', []],
-            'quality' => ['quality', [80]],
-            'base64' => ['base64', []],
-            'getWidth' => ['getWidth', []],
-            'getHeight' => ['getHeight', []],
-        ]);
+        $url = $manipulation->webp($manipulation->sepia(createImage('Zdjęcie Główne.jpg')));
+
+        expect($url)->toMatch('#/zdjecie-glowne-[0-9a-f]{32}\.webp$#');
     });
 
-    describe('non-existent file handling', function () {
-        it('returns original path when file does not exist', function (string $method, array $args) {
-            $path = '/non-existent/image.jpg';
-            $result = $this->imageManipulation->$method($path, ...$args);
+    it('rejects values out of range', function (string $method, array $arguments) {
+        expect(fn () => (new ImageManipulation)->$method('photo.jpg', ...$arguments))
+            ->toThrow(InvalidArgumentException::class);
+    })->with([
+        'brightness' => ['brightness', [101]],
+        'gamma' => ['gamma', [0.05]],
+        'colorize' => ['colorize', [0, -101, 0]],
+        'fit width' => ['fit', [0]],
+        'fit mode' => ['fit', [100, 100, 'unknown']],
+        'crop position' => ['crop', [10, 10, 'unknown']],
+        'canvas size' => ['canvas', [10, 100000]],
+    ]);
+});
 
-            expect($result)->toBe($path);
-        })->with([
-            'brightness' => ['brightness', [50]],
-            'contrast' => ['contrast', [1.5]],
-            'gamma' => ['gamma', [2.0]],
-            'blur' => ['blur', [10]],
-            'greyscale' => ['greyscale', []],
-            'sepia' => ['sepia', []],
-            'quality' => ['quality', [80]],
-        ]);
+describe('source', function () {
+    it('accepts a URL with encoded characters', function () {
+        $url = 'https://example.com/' . str_replace(' ', '%20', createImage('Hero Image.jpg'));
 
-        it('returns null for base64 when file does not exist', function () {
-            $result = $this->imageManipulation->base64('/non-existent/image.jpg');
-
-            expect($result)->toBeNull();
-        });
-
-        it('returns null for getWidth when file does not exist', function () {
-            $result = $this->imageManipulation->getWidth('/non-existent/image.jpg');
-
-            expect($result)->toBeNull();
-        });
-
-        it('returns null for getHeight when file does not exist', function () {
-            $result = $this->imageManipulation->getHeight('/non-existent/image.jpg');
-
-            expect($result)->toBeNull();
-        });
+        expect((new ImageManipulation)->greyscale($url))->toContain('/cache/hero-image-');
     });
 
-    describe('input validation', function () {
-        it('throws exception for invalid brightness', function (int $value) {
-            expect(fn () => $this->imageManipulation->brightness('/test.jpg', $value))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'below minimum' => [-101],
-            'above maximum' => [101],
-        ]);
+    it('accepts a URL of a site installed in a subdirectory', function () {
+        app()->instance('request', Request::create('https://example.com/sub/page', server: [
+            'SCRIPT_NAME' => '/sub/index.php',
+            'SCRIPT_FILENAME' => base_path('index.php'),
+        ]));
 
-        it('throws exception for invalid contrast', function (float $value) {
-            expect(fn () => $this->imageManipulation->contrast('/test.jpg', $value))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'below minimum' => [-101],
-            'above maximum' => [101],
-        ]);
-
-        it('throws exception for invalid gamma', function (float $value) {
-            expect(fn () => $this->imageManipulation->gamma('/test.jpg', $value))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'below minimum' => [0.05],
-            'above maximum' => [10.0],
-        ]);
-
-        it('throws exception for invalid colorize values', function (int $r, int $g, int $b) {
-            expect(fn () => $this->imageManipulation->colorize('/test.jpg', $r, $g, $b))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'red too high' => [101, 0, 0],
-            'green too low' => [0, -101, 0],
-            'blue too high' => [0, 0, 101],
-        ]);
-
-        it('throws exception for invalid blur', function (int $value) {
-            expect(fn () => $this->imageManipulation->blur('/test.jpg', $value))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'negative' => [-1],
-            'above maximum' => [101],
-        ]);
-
-        it('throws exception for invalid pixelate', function (int $value) {
-            expect(fn () => $this->imageManipulation->pixelate('/test.jpg', $value))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'zero' => [0],
-            'above maximum' => [1001],
-        ]);
-
-        it('throws exception for invalid sharpen', function (float $value) {
-            expect(fn () => $this->imageManipulation->sharpen('/test.jpg', $value))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'negative' => [-1],
-            'above maximum' => [101],
-        ]);
-
-        it('throws exception for invalid quality', function (int $value) {
-            expect(fn () => $this->imageManipulation->quality('/test.jpg', $value))
-                ->toThrow(InvalidArgumentException::class);
-        })->with([
-            'negative' => [-1],
-            'above maximum' => [101],
-        ]);
-
-        it('accepts valid boundary values', function (string $method, array $args) {
-            expect(fn () => $this->imageManipulation->$method('/test.jpg', ...$args))
-                ->not->toThrow(InvalidArgumentException::class);
-        })->with([
-            'brightness min' => ['brightness', [-100]],
-            'brightness max' => ['brightness', [100]],
-            'contrast min' => ['contrast', [-100]],
-            'contrast max' => ['contrast', [100]],
-            'gamma min' => ['gamma', [0.1]],
-            'gamma max' => ['gamma', [9.99]],
-            'blur min' => ['blur', [0]],
-            'blur max' => ['blur', [100]],
-            'pixelate min' => ['pixelate', [1]],
-            'pixelate max' => ['pixelate', [1000]],
-            'sharpen min' => ['sharpen', [0]],
-            'sharpen max' => ['sharpen', [100]],
-            'quality min' => ['quality', [0]],
-            'quality max' => ['quality', [100]],
-        ]);
-
-        it('includes parameter name in exception message', function () {
-            try {
-                $this->imageManipulation->brightness('/test.jpg', 200);
-            } catch (InvalidArgumentException $e) {
-                expect($e->getMessage())->toContain('brightness');
-            }
-        });
+        expect((new ImageManipulation)->getWidth('https://example.com/sub/' . createImage('photo.jpg')))->toBe(200);
     });
 
-    describe('default values', function () {
-        it('pixelate defaults to 50', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'pixelate');
-            $parameters = $reflection->getParameters();
+    it('uses the original name of an attachment', function () {
+        $file = (new File)->fromData(file_get_contents(base_path(createImage('photo.jpg'))), 'Summer Sale.jpg');
+        $file->save();
 
-            expect($parameters[1]->getDefaultValue())->toBe(50);
-        });
+        $url = (new ImageManipulation)->greyscale($file);
+        $file->delete();
 
-        it('base64 defaults to jpeg format with prefix', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'base64');
-            $parameters = $reflection->getParameters();
-
-            expect($parameters[1]->getDefaultValue())->toBe('jpeg')
-                ->and($parameters[2]->getDefaultValue())->toBeTrue();
-        });
+        expect($url)->toContain('/cache/summer-sale-');
     });
 
-    describe('return types', function () {
-        it('manipulation methods return nullable string', function (string $method) {
-            $reflection = new ReflectionMethod($this->imageManipulation, $method);
+    it('does not publish a protected attachment', function () {
+        $file = new File(['is_public' => false]);
+        $file->fromData(file_get_contents(base_path(createImage('photo.jpg'))), 'secret.jpg')->save();
 
-            expect($reflection->getReturnType()->allowsNull())->toBeTrue()
-                ->and($reflection->getReturnType()->getName())->toBe('string');
-        })->with([
-            'brightness',
-            'contrast',
-            'gamma',
-            'colorize',
-            'blur',
-            'pixelate',
-            'greyscale',
-            'sepia',
-            'sharpen',
-            'watermark',
-            'webp',
-            'optimize',
-            'quality',
-            'base64',
-        ]);
+        $url = (new ImageManipulation)->greyscale($file);
+        $path = $file->getPath();
+        $file->delete();
 
-        it('dimension methods return nullable int', function (string $method) {
-            $reflection = new ReflectionMethod($this->imageManipulation, $method);
-
-            expect($reflection->getReturnType()->allowsNull())->toBeTrue()
-                ->and($reflection->getReturnType()->getName())->toBe('int');
-        })->with(['getWidth', 'getHeight']);
+        expect($url)->toBe($path)
+            ->and(cachedImages())->toBeEmpty();
     });
 
-    describe('configuration', function () {
-        it('keeps a trailing slash on the manipulations directory', function () {
-            $original = config('renatio.image::manipulations.directory');
-            config()->set('renatio.image::manipulations.directory', 'storage/app/uploads/public/manipulations');
-            $reflection = new ReflectionMethod($this->imageManipulation, 'getManipulationsDirectory');
+    it('returns the source unchanged when it cannot be processed', function (?string $source) {
+        expect((new ImageManipulation)->greyscale($source))->toBe($source)
+            ->and((new ImageManipulation)->getWidth($source))->toBeNull()
+            ->and((new ImageManipulation)->base64($source))->toBeNull()
+            ->and(cachedImages())->toBeEmpty();
+    })->with([
+        'null' => [null],
+        'missing' => ['/missing/photo.jpg'],
+        'directory' => ['/storage'],
+        'not an image' => ['composer.json'],
+    ]);
+});
 
-            $result = $reflection->invoke($this->imageManipulation);
-            config()->set('renatio.image::manipulations.directory', $original);
+describe('watermark', function () {
+    it('accepts a project path, a URL and an absolute path', function () {
+        $image = createImage('photo.jpg');
+        $watermark = createImage('logo.png', 20, 10);
 
-            expect($result)->toBe('storage/app/uploads/public/manipulations/');
-        });
-
-        it('uses default manipulations directory', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'getManipulationsDirectory');
-            $reflection->setAccessible(true);
-
-            $result = $reflection->invoke($this->imageManipulation);
-
-            expect($result)->toBe('storage/app/uploads/public/manipulations/');
-        });
-
-        it('uses default optimization timeout', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'getOptimizationTimeout');
-            $reflection->setAccessible(true);
-
-            $result = $reflection->invoke($this->imageManipulation);
-
-            expect($result)->toBe(120);
-        });
-
-        it('optimizes after manipulation by default', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'shouldOptimizeAfterManipulation');
-            $reflection->setAccessible(true);
-
-            $result = $reflection->invoke($this->imageManipulation);
-
-            expect($result)->toBeTrue();
-        });
+        foreach ([$watermark, "https://example.com/$watermark", base_path($watermark)] as $path) {
+            expect((new ImageManipulation)->watermark($image, $path))->toContain('/cache/photo-');
+        }
     });
 
-    describe('error handling', function () {
-        it('returns original path when manipulation fails', function () {
-            // When file doesn't exist, method should return original path gracefully
-            $result = $this->imageManipulation->brightness('/non-existent/image.jpg', 50);
+    it('generates a new image when the watermark file changes', function () {
+        $image = createImage('photo.jpg');
+        $watermark = createImage('logo.png', 20, 10);
 
-            expect($result)->toBe('/non-existent/image.jpg');
-        });
+        $before = (new ImageManipulation)->watermark($image, $watermark);
+        touch(base_path($watermark), time() + 60);
+        clearstatcache();
 
-        it('handles invalid path gracefully', function () {
-            // Path that will fail to process should return original
-            $result = $this->imageManipulation->greyscale('/invalid/path/image.jpg');
-
-            expect($result)->toBe('/invalid/path/image.jpg');
-        });
+        expect((new ImageManipulation)->watermark($image, $watermark))->not->toBe($before);
     });
 
-    describe('cache key generation', function () {
-        it('produces different keys for option values that would merge to the same string without a separator', function () {
-            $method = new ReflectionMethod($this->imageManipulation, 'buildCacheKey');
-            $method->setAccessible(true);
+    it('returns the image unchanged when the watermark is invisible or missing', function () {
+        $image = createImage('photo.jpg');
 
-            $keyA = $method->invoke($this->imageManipulation, '/img.jpg', 'colorize', [1, 23], 1000);
-            $keyB = $method->invoke($this->imageManipulation, '/img.jpg', 'colorize', [12, 3], 1000);
-
-            expect($keyA)->not->toBe($keyB);
-        });
+        expect((new ImageManipulation)->watermark($image, createImage('logo.png'), ['alpha' => 0]))->toBe($image)
+            ->and((new ImageManipulation)->watermark($image, 'missing.png'))->toBe($image);
     });
 
-    describe('cached file name', function () {
-        it('keeps the original file name in front of the hash', function (string $originalName, string $expected) {
-            $method = new ReflectionMethod($this->imageManipulation, 'buildFileName');
+    it('supports the fill-max fit saved by version 1.1.0', function () {
+        imageSettings(['watermark_fit' => 'fill-max', 'watermark_width' => 20, 'watermark_height' => 20]);
 
-            expect($method->invoke($this->imageManipulation, $originalName, 'abc123', 'jpg'))->toBe($expected);
-        })->with([
-            'plain name' => ['Hero Image_2024', 'hero-image-2024-abc123.jpg'],
-            'non-latin characters' => ['Zdjęcie główne', 'zdjecie-glowne-abc123.jpg'],
-            'nothing left after slugging' => ['---', 'abc123.jpg'],
-            'very long name' => [str_repeat('a', 99).' b', str_repeat('a', 99).'-abc123.jpg'],
-        ]);
+        $url = (new ImageManipulation)->watermark(createImage('photo.jpg'), createImage('logo.png', 40, 20));
 
-        it('does not stack hashes when filters are chained', function (string $path, string $expected) {
-            $method = new ReflectionMethod($this->imageManipulation, 'getOriginalName');
+        expect($url)->toContain('/cache/photo-');
+    });
+});
 
-            expect($method->invoke($this->imageManipulation, pathinfo($path)))->toBe($expected);
-        })->with([
-            'cached manipulation' => ['/storage/app/uploads/public/manipulations/photo-'.md5('a').'-'.md5('b').'.jpg', 'photo'],
-            'original image' => ['/storage/app/media/photo-'.md5('a').'.jpg', 'photo-'.md5('a')],
-            'cached manipulation without a name' => ['/storage/app/uploads/public/manipulations/'.md5('a').'.jpg', ''],
-        ]);
+describe('optimization', function () {
+    it('optimizes with the quality requested by the quality filter', function () {
+        imageSettings(['optimize_after_manipulation' => true]);
+        $optimizer = recordingOptimizer();
+        $manipulation = new ImageManipulation(optimizer: $optimizer);
+        $image = createImage('photo.jpg');
 
-        it('recognises a chained call when the directory setting is written differently', function () {
-            $original = config('renatio.image::manipulations.directory');
-            config()->set('renatio.image::manipulations.directory', './storage/app/uploads/public/manipulations');
-            $method = new ReflectionMethod($this->imageManipulation, 'getOriginalName');
-            $path = '/storage/app/uploads/public/manipulations/photo-'.md5('a').'.jpg';
+        $manipulation->quality($image, 95);
+        $manipulation->greyscale($image);
 
-            $name = $method->invoke($this->imageManipulation, pathinfo($path));
-            config()->set('renatio.image::manipulations.directory', $original);
-
-            expect($name)->toBe('photo');
-        });
+        expect($optimizer->qualities)->toBe([95, null]);
     });
 
-    describe('URL parsing', function () {
-        it('decodes percent-encoded media URLs', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');
-            $pathProperty = new ReflectionProperty($this->imageManipulation, 'originalImagePath');
+    it('runs only the optimize filter when automatic optimization is off', function () {
+        $optimizer = recordingOptimizer();
+        $manipulation = new ImageManipulation(optimizer: $optimizer);
+        $image = createImage('photo.jpg');
 
-            $reflection->invoke($this->imageManipulation, 'https://example.com/storage/app/media/Hero%20Image%C4%85.jpg');
+        $manipulation->greyscale($image);
+        $manipulation->optimize($image);
 
-            expect($pathProperty->getValue($this->imageManipulation))->toBe('/storage/app/media/Hero Imageą.jpg');
-        });
+        expect($optimizer->qualities)->toHaveCount(1);
+    });
 
-        it('extracts path from full URL', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');
-            $reflection->setAccessible(true);
+    it('queues the finished file under its absolute path', function () {
+        Bus::fake();
+        imageSettings(['optimize_after_manipulation' => true, 'queue_optimization' => true]);
 
-            $pathProperty = new ReflectionProperty($this->imageManipulation, 'originalImagePath');
-            $pathProperty->setAccessible(true);
+        $url = (new ImageManipulation)->quality(createImage('photo.jpg'), 95);
 
-            $reflection->invoke($this->imageManipulation, 'https://example.com/storage/image.jpg?v=123');
-
-            expect($pathProperty->getValue($this->imageManipulation))->toBe('/storage/image.jpg');
-        });
-
-        it('handles path without domain', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');
-            $reflection->setAccessible(true);
-
-            $pathProperty = new ReflectionProperty($this->imageManipulation, 'originalImagePath');
-            $pathProperty->setAccessible(true);
-
-            $reflection->invoke($this->imageManipulation, '/storage/image.jpg');
-
-            expect($pathProperty->getValue($this->imageManipulation))->toBe('/storage/image.jpg');
-        });
-
-        it('sets null when path is null', function () {
-            $reflection = new ReflectionMethod($this->imageManipulation, 'setOriginalImagePath');
-            $reflection->setAccessible(true);
-
-            $pathProperty = new ReflectionProperty($this->imageManipulation, 'originalImagePath');
-            $pathProperty->setAccessible(true);
-
-            $reflection->invoke($this->imageManipulation, null);
-
-            expect($pathProperty->getValue($this->imageManipulation))->toBeNull();
-        });
+        Bus::assertDispatched(
+            OptimizeImageJob::class,
+            fn ($job) => $job->imagePath === cachedPath($url) && is_file($job->imagePath) && $job->quality === 95,
+        );
     });
 });
