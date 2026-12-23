@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Bus;
 use Renatio\Image\Classes\ImageManipulation;
 use Renatio\Image\Classes\ImageOptimizer;
 use Renatio\Image\Jobs\OptimizeImageJob;
+use Spatie\Image\Image;
 use System\Models\File;
 
 function recordingOptimizer(): ImageOptimizer
@@ -17,6 +18,32 @@ function recordingOptimizer(): ImageOptimizer
             $this->qualities[] = $quality;
         }
     };
+}
+
+function gdManipulation(): ImageManipulation
+{
+    return new class extends ImageManipulation
+    {
+        protected function load(string $path): Image
+        {
+            return Image::useImageDriver('gd')->loadFile($path);
+        }
+    };
+}
+
+function firstTextColumn(string $url, int $top, int $bottom): ?int
+{
+    $image = imagecreatefrompng(cachedPath($url));
+
+    foreach (range(0, imagesx($image) - 1) as $x) {
+        foreach (range($top, $bottom) as $y) {
+            if ((imagecolorat($image, $x, $y) & 0xFF) > 200) {
+                return $x;
+            }
+        }
+    }
+
+    return null;
 }
 
 describe('filters', function () {
@@ -38,6 +65,10 @@ describe('filters', function () {
         'sepia' => ['sepia', [], [200, 100]],
         'sharpen' => ['sharpen', [20], [200, 100]],
         'fit by width' => ['fit', [100], [100, 50]],
+        'fit enlarging by width' => ['fit', [400], [400, 200]],
+        'fit never enlarging by width' => ['fit', [400, null, 'max'], [200, 100]],
+        'fit stretch by width' => ['fit', [100, null, 'stretch'], [100, 50]],
+        'fit fill-max by width' => ['fit', [400, null, 'fill-max'], [400, 200]],
         'fit crop' => ['fit', [60, 60, 'crop'], [60, 60]],
         'crop' => ['crop', [50, 40, 'top-left'], [50, 40]],
         'canvas' => ['canvas', [300, 300, 'center', '#000000'], [300, 300]],
@@ -69,6 +100,37 @@ describe('filters', function () {
         $colors = array_map(fn (int $x) => imagecolorat($result, $x, 60) & 0xFF, range(0, 199));
 
         expect(max($colors))->toBeGreaterThan(200);
+    });
+
+    it('starts wrapped text at the same place as unwrapped text', function (ImageManipulation $manipulation) {
+        $image = createImage('photo.png', 300, 200, [0, 0, 0]);
+        $options = ['size' => 30, 'x' => 20, 'y' => 40];
+
+        $plain = $manipulation->text($image, 'HH', $options);
+        $wrapped = $manipulation->text($image, 'HH HH HH HH', [...$options, 'width' => 150]);
+        $longWord = $manipulation->text($image, 'HHHHHHHH HH', [...$options, 'width' => 50]);
+
+        expect(firstTextColumn($wrapped, 20, 35))->toBe(firstTextColumn($plain, 20, 35))
+            ->and(firstTextColumn($longWord, 20, 35))->toBe(firstTextColumn($plain, 20, 35));
+    })->with([
+        'Imagick' => fn () => new ImageManipulation,
+        'GD' => fn () => gdManipulation(),
+    ]);
+
+    it('keeps an opaque image opaque when GD draws text on it', function () {
+        $url = gdManipulation()->text(createImage('photo.png'), 'WAVE', ['size' => 40, 'x' => 5, 'y' => 60]);
+        $result = imagecreatefrompng(cachedPath($url));
+        $alpha = fn (int $x, int $y) => (imagecolorat($result, $x, $y) >> 24) & 0x7F;
+
+        foreach (range(0, 199) as $x) {
+            foreach (range(20, 65) as $y) {
+                if ($alpha($x, $y) !== 0) {
+                    $this->fail("Transparent pixel at $x, $y");
+                }
+            }
+        }
+
+        expect(firstTextColumn($url, 20, 65))->not->toBeNull();
     });
 
     it('keeps the original name without stacking hashes when filters are chained', function () {
@@ -170,6 +232,16 @@ describe('watermark', function () {
 
         expect((new ImageManipulation)->watermark($image, createImage('logo.png'), ['alpha' => 0]))->toBe($image)
             ->and((new ImageManipulation)->watermark($image, 'missing.png'))->toBe($image);
+    });
+
+    it('returns the image unchanged when the watermark attachment is unreadable', function () {
+        $watermark = Mockery::mock(File::class)->makePartial();
+        $watermark->exists = true;
+        $watermark->disk_name = 'logo.png';
+        $watermark->shouldReceive('getLocalPath')->andThrow(new RuntimeException('Disk unavailable'));
+        $image = createImage('photo.jpg');
+
+        expect((new ImageManipulation)->watermark($image, $watermark))->toBe($image);
     });
 
     it('supports the fill-max fit saved by version 1.1.0', function () {

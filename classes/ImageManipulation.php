@@ -9,7 +9,9 @@ use InvalidArgumentException;
 use October\Rain\Database\Attach\File;
 use Renatio\Image\Jobs\OptimizeImageJob;
 use Renatio\Image\Models\Settings;
+use RuntimeException;
 use Spatie\Image\Enums\AlignPosition;
+use Spatie\Image\Enums\Constraint;
 use Spatie\Image\Enums\CropPosition;
 use Spatie\Image\Enums\Fit;
 use Spatie\Image\Enums\Unit;
@@ -93,6 +95,10 @@ class ImageManipulation
 
         $fit = Fit::tryFrom($mode) ?? $this->rejectValue('fit mode', $mode);
 
+        if ($height === null) {
+            return $this->handle($image, 'width', [$width, $this->widthConstraints($fit)]);
+        }
+
         return $this->handle($image, 'fit', [$fit, $width, $height]);
     }
 
@@ -145,9 +151,10 @@ class ImageManipulation
             'y' => (int) ($options['y'] ?? $size + 20),
             'angle' => (int) ($options['angle'] ?? 0),
             'width' => (int) ($options['width'] ?? 0),
+            'fontPath' => $font,
         ];
 
-        return $this->handleWithFile($image, 'text', $font, 'fontPath', $arguments);
+        return $this->handle($image, 'text', $arguments);
     }
 
     public function watermark(
@@ -163,7 +170,7 @@ class ImageManipulation
 
         $watermark = new SourceFile($watermarkImage ?? Settings::option('watermark'));
 
-        return $this->handleWithFile($image, 'watermark', $watermark, 'watermarkImage', $arguments);
+        return $this->handle($image, 'watermark', [...$arguments, 'watermarkImage' => $watermark]);
     }
 
     public function webp(string|File|null $image): ?string
@@ -188,17 +195,17 @@ class ImageManipulation
         string $imageFormat = 'jpeg',
         bool $prefixWithFormat = true,
     ): ?string {
-        return $this->read($image, fn (string $path) => Image::load($path)->base64($imageFormat, $prefixWithFormat));
+        return $this->read($image, fn (string $path) => $this->load($path)->base64($imageFormat, $prefixWithFormat));
     }
 
     public function getWidth(string|File|null $image): ?int
     {
-        return $this->read($image, fn (string $path) => Image::load($path)->getWidth());
+        return $this->read($image, fn (string $path) => $this->load($path)->getWidth());
     }
 
     public function getHeight(string|File|null $image): ?int
     {
-        return $this->read($image, fn (string $path) => Image::load($path)->getHeight());
+        return $this->read($image, fn (string $path) => $this->load($path)->getHeight());
     }
 
     public function getFileSize(string|File|null $image): ?int
@@ -208,13 +215,11 @@ class ImageManipulation
 
     /**
      * @param  array<int|string, mixed>  $arguments  arguments of the Spatie\Image\Image method named by $manipulation
-     * @param  array<int|string, mixed>|null  $cacheKey  defaults to the arguments
      */
     protected function handle(
         string|File|null $image,
         string $manipulation,
         array $arguments = [],
-        ?array $cacheKey = null,
     ): ?string {
         $source = new SourceFile($image);
 
@@ -224,7 +229,8 @@ class ImageManipulation
             }
 
             $extension = $manipulation === 'format' ? $arguments[0] : $source->extension();
-            $fileName = $this->cache->fileName($source, $manipulation, $cacheKey ?? $arguments, $extension);
+            $cacheKey = $this->replaceFiles($arguments, fn (SourceFile $file) => $file->fingerprint());
+            $fileName = $this->cache->fileName($source, $manipulation, $cacheKey, $extension);
 
             if (! $this->cache->has($fileName)) {
                 $this->generate($source, $fileName, $manipulation, $arguments);
@@ -238,27 +244,6 @@ class ImageManipulation
         }
     }
 
-    protected function handleWithFile(
-        string|File|null $image,
-        string $manipulation,
-        SourceFile $file,
-        string $fileArgument,
-        array $arguments,
-    ): ?string {
-        if (! $file->exists()) {
-            $this->logFailure($manipulation, $file, 'File not found');
-
-            return (new SourceFile($image))->url();
-        }
-
-        return $this->handle(
-            $image,
-            $manipulation,
-            [...$arguments, $fileArgument => $file->path()],
-            [...$arguments, $fileArgument => $file->fingerprint()],
-        );
-    }
-
     protected function generate(SourceFile $source, string $fileName, string $manipulation, array $arguments): void
     {
         $optimizes = $manipulation === 'optimize' || Settings::option('optimize_after_manipulation');
@@ -266,13 +251,9 @@ class ImageManipulation
         $quality = $manipulation === 'quality' ? $arguments[0] : null;
 
         $this->cache->store($fileName, function (string $path) use ($source, $manipulation, $arguments, $optimizes, $queues, $quality) {
-            $image = Image::load($source->path());
+            $image = $this->load($source->path());
 
-            $this->convertPalette($image);
-
-            if ($manipulation !== 'optimize') {
-                $image->$manipulation(...$arguments);
-            }
+            $this->apply($image, $manipulation, $this->replaceFiles($arguments, fn (SourceFile $file) => $file->path()));
 
             $image->save($path);
 
@@ -286,14 +267,68 @@ class ImageManipulation
         }
     }
 
+    protected function apply(Image $image, string $manipulation, array $arguments): void
+    {
+        $this->prepareGdImage($image, blend: $manipulation === 'text');
+
+        match ($manipulation) {
+            'optimize' => null,
+            'text' => $image->text(...$this->wrapText($image, $arguments)),
+            default => $image->$manipulation(...$arguments),
+        };
+    }
+
     /**
-     * GD cannot draw a color missing from the palette of an indexed PNG or GIF.
+     * GD cannot draw a color missing from the palette of an indexed image, and without blending it cuts transparent
+     * outlines around the letters.
      */
-    protected function convertPalette(Image $image): void
+    protected function prepareGdImage(Image $image, bool $blend): void
     {
         if ($image->image() instanceof GdImage) {
             imagepalettetotruecolor($image->image());
+            imagealphablending($image->image(), $blend);
         }
+    }
+
+    /**
+     * Image::text() would start the wrapped text with a space or an empty line.
+     */
+    protected function wrapText(Image $image, array $arguments): array
+    {
+        if ($arguments['width'] > 0) {
+            $arguments['text'] = ltrim($image->wrapText(
+                $arguments['text'],
+                $arguments['fontSize'],
+                $arguments['fontPath'],
+                $arguments['angle'],
+                $arguments['width'],
+            ));
+        }
+
+        return [...$arguments, 'width' => 0];
+    }
+
+    /**
+     * @param  callable(SourceFile): ?string  $replace
+     */
+    protected function replaceFiles(array $arguments, callable $replace): array
+    {
+        return array_map(function (mixed $argument) use ($replace) {
+            if (! $argument instanceof SourceFile) {
+                return $argument;
+            }
+
+            if (! $argument->exists()) {
+                throw new RuntimeException("File not found: {$argument->url()}");
+            }
+
+            return $replace($argument);
+        }, $arguments);
+    }
+
+    protected function load(string $path): Image
+    {
+        return Image::load($path);
     }
 
     protected function read(string|File|null $image, callable $read): mixed
@@ -327,6 +362,16 @@ class ImageManipulation
             'fit' => $fit === Fit::FillMax ? Fit::Contain : $fit,
             'alpha' => (int) $option('alpha'),
         ];
+    }
+
+    /**
+     * @return array<int, Constraint>
+     */
+    protected function widthConstraints(Fit $fit): array
+    {
+        return in_array($fit, [Fit::Max, Fit::Fill], true)
+            ? [Constraint::PreserveAspectRatio, Constraint::DoNotUpsize]
+            : [Constraint::PreserveAspectRatio];
     }
 
     protected function validateDimensions(int $width, ?int $height): void

@@ -121,7 +121,7 @@ Colors are written as `#ff0000`, `ff0000`, `rgb(255, 0, 0)` or `rgba(255, 0, 0, 
 
 ### Fit
 
-Scales the image. Without a height the proportions are kept.
+Scales the image. Without a height every mode keeps the proportions, and only `max` and `fill` do not enlarge.
 
 ```twig
 {{ image|fit(800) }}
@@ -133,7 +133,7 @@ Scales the image. Without a height the proportions are kept.
 | `contain` | Fits within the size, enlarging a smaller image (default) |
 | `max` | Fits within the size, never enlarges |
 | `fill` | Like `max`, with white margins up to the exact size |
-| `fill-max` | Like `contain`, with white margins up to the exact size; needs a height |
+| `fill-max` | Like `contain`, with white margins up to the exact size |
 | `stretch` | Exact size, ignores the proportions |
 | `crop` | Exact size, cuts off what does not fit |
 
