@@ -1,7 +1,6 @@
 <?php
 
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Str;
 use Renatio\Image\Classes\ImageCache;
 use Renatio\Image\Classes\ImageManipulation;
 use Renatio\Image\Classes\ImageOptimizer;
@@ -22,15 +21,32 @@ function recordingOptimizer(): ImageOptimizer
     };
 }
 
-function gdManipulation(): ImageManipulation
+function gdManipulation(ImageOptimizer $optimizer = new ImageOptimizer): ImageManipulation
 {
-    return new class extends ImageManipulation
+    return new class(optimizer: $optimizer) extends ImageManipulation
     {
         protected function load(string $path): Image
         {
             return Image::useImageDriver('gd')->loadFile($path);
         }
     };
+}
+
+function createAnimation(string $name): string
+{
+    $path = sandbox("source/$name");
+    $animation = new Imagick;
+
+    foreach (['red', 'green', 'blue'] as $color) {
+        $frame = new Imagick;
+        $frame->newImage(200, 100, $color);
+        $frame->setImageFormat('gif');
+        $animation->addImage($frame);
+    }
+
+    file_put_contents($path, $animation->getImagesBlob());
+
+    return $path;
 }
 
 function firstTextColumn(string $url, int $top, int $bottom): ?int
@@ -151,6 +167,40 @@ describe('filters', function () {
         expect(array_slice(getimagesize(cachedPath($url)), 0, 2))->toBe([100, 1]);
     })->with(['contain', 'max', 'crop']);
 
+    it('keeps the proportions when the calculated height exceeds the limit', function () {
+        $url = (new ImageManipulation)->fit(createImage('banner.png', 10, 300), 1000);
+
+        expect(array_slice(getimagesize(cachedPath($url)), 0, 2))->toBe([333, 9990]);
+    });
+
+    it('saves one frame of an animation in a format without animations', function () {
+        $image = createAnimation('animation.jpg');
+
+        $url = (new ImageManipulation)->greyscale($image);
+
+        expect(cachedPath($url))->toBeFile()
+            ->and(cachedImages())->toHaveCount(1);
+    })->skip(! extension_loaded('imagick'), 'GD does not support animations.');
+
+    it('keeps the palette of an image that GD only saves again', function (string $method, array $arguments) {
+        $palette = imagecreate(40, 40);
+        imagecolortransparent($palette, imagecolorallocate($palette, 4, 2, 4));
+        imagefilledrectangle($palette, 10, 10, 30, 30, imagecolorallocate($palette, 200, 80, 40));
+        imagegif($palette, sandbox('source/logo.gif'));
+        imagepng($palette, sandbox('source/logo.png'));
+
+        $manipulation = gdManipulation(recordingOptimizer());
+        $gif = $manipulation->$method(sandbox('source/logo.gif'), ...$arguments);
+        $png = $manipulation->$method(sandbox('source/logo.png'), ...$arguments);
+        $result = imagecreatefromgif(cachedPath($gif));
+
+        expect(imagecolorsforindex($result, imagecolorat($result, 0, 0))['alpha'])->toBe(127)
+            ->and(imageistruecolor(imagecreatefrompng(cachedPath($png))))->toBeFalse();
+    })->with([
+        'optimize' => ['optimize', []],
+        'quality' => ['quality', [80]],
+    ]);
+
     it('wraps only the words that do not fit', function (ImageManipulation $manipulation) {
         $image = createImage('photo.png', 300, 300, [0, 0, 0]);
         $options = ['size' => 20, 'x' => 0, 'y' => 40];
@@ -165,17 +215,7 @@ describe('filters', function () {
     ]);
 
     it('draws text on every frame of an animation', function () {
-        $animation = new Imagick;
-
-        foreach (['red', 'green', 'blue'] as $color) {
-            $frame = new Imagick;
-            $frame->newImage(200, 100, $color);
-            $frame->setImageFormat('gif');
-            $animation->addImage($frame);
-        }
-
-        $animation->writeImages(sandbox('source/animation.gif'), true);
-        $image = Str::after(sandbox('source/animation.gif'), base_path() . '/');
+        $image = createAnimation('animation.gif');
 
         $result = new Imagick(cachedPath((new ImageManipulation)->text($image, 'HH')));
         $colors = [];
@@ -341,6 +381,23 @@ describe('watermark', function () {
 });
 
 describe('optimization', function () {
+    it('keeps the image when the optimizer fails', function () {
+        imageSettings(['optimize_after_manipulation' => true, 'queue_optimization' => false]);
+
+        $optimizer = new class extends ImageOptimizer
+        {
+            public function optimize(string $path, ?int $quality = null): void
+            {
+                throw new RuntimeException('Timeout');
+            }
+        };
+
+        $url = (new ImageManipulation(optimizer: $optimizer))->greyscale(createImage('photo.jpg'));
+
+        expect($url)->toContain('/cache/')
+            ->and(cachedPath($url))->toBeFile();
+    });
+
     it('optimizes with the quality requested by the quality filter', function () {
         imageSettings(['optimize_after_manipulation' => true]);
         $optimizer = recordingOptimizer();

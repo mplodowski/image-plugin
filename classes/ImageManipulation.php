@@ -23,6 +23,8 @@ class ImageManipulation
 {
     protected const MAX_DIMENSION = 10000;
 
+    protected const ANIMATED_FORMATS = ['gif', 'webp'];
+
     public function __construct(
         protected ImageCache $cache = new ImageCache,
         protected ImageOptimizer $optimizer = new ImageOptimizer,
@@ -250,12 +252,16 @@ class ImageManipulation
         $this->cache->store($fileName, function (string $path) use ($source, $manipulation, $arguments, $optimizes, $queues, $quality) {
             $image = $this->load($source->path());
 
+            if (! in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), self::ANIMATED_FORMATS, true)) {
+                $this->keepFirstFrame($image);
+            }
+
             $this->apply($image, $manipulation, $this->replaceFiles($arguments, fn (SourceFile $file) => $file->path()));
 
             $image->save($path);
 
             if ($optimizes && ! $queues) {
-                $this->optimizer->optimize($path, $quality);
+                $this->runOptimizer($source, $path, $quality);
             }
         });
 
@@ -264,9 +270,36 @@ class ImageManipulation
         }
     }
 
+    /**
+     * A failing optimizer must not discard the image, or every request would generate it again.
+     */
+    protected function runOptimizer(SourceFile $source, string $path, ?int $quality): void
+    {
+        try {
+            $this->optimizer->optimize($path, $quality);
+        } catch (Throwable $e) {
+            $this->logFailure('optimize', $source, $e->getMessage());
+        }
+    }
+
+    /**
+     * Imagick writes an animation to other formats as one numbered file per frame.
+     */
+    protected function keepFirstFrame(Image $image): void
+    {
+        $frames = $image->image();
+
+        while ($frames instanceof Imagick && $frames->getNumberImages() > 1) {
+            $frames->setLastIterator();
+            $frames->removeImage();
+        }
+    }
+
     protected function apply(Image $image, string $manipulation, array $arguments): void
     {
-        $this->prepareGdImage($image, blend: $manipulation === 'text');
+        if (! in_array($manipulation, ['optimize', 'quality', 'format'], true)) {
+            $this->prepareGdImage($image, blend: $manipulation === 'text');
+        }
 
         match ($manipulation) {
             'optimize' => null,
@@ -286,9 +319,11 @@ class ImageManipulation
             $width = min($width, $image->getWidth());
         }
 
-        $height = (int) round($width * $image->getHeight() / $image->getWidth());
+        $ratio = $image->getHeight() / $image->getWidth();
+        $width = min($width, max(1, (int) round(self::MAX_DIMENSION / $ratio)));
+        $height = min(self::MAX_DIMENSION, max(1, (int) round($width * $ratio)));
 
-        return [Fit::Stretch, $width, max(1, $height)];
+        return [Fit::Stretch, $width, $height];
     }
 
     /**
