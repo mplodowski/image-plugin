@@ -3,7 +3,7 @@
 namespace Renatio\Image\Console;
 
 use Illuminate\Console\Command;
-use Renatio\Image\Classes\ImageManipulation;
+use Renatio\Image\Classes\ImageCache;
 
 class ClearCache extends Command
 {
@@ -16,11 +16,9 @@ class ClearCache extends Command
         $this->description = (string) trans('renatio.image::lang.console.clear_cache_description');
     }
 
-    public function handle(ImageManipulation $manipulation): int
+    public function handle(ImageCache $cache): int
     {
-        $removed = $manipulation->clearCache();
-
-        $this->info(trans('renatio.image::lang.console.clear_cache_result', ['count' => $removed]));
+        $this->info(trans('renatio.image::lang.console.clear_cache_result', ['count' => $cache->clear()]));
 
         return self::SUCCESS;
     }

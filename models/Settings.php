@@ -16,7 +16,8 @@ class Settings extends Model
     public $settingsFields = 'fields.yaml';
 
     public $rules = [
-        'directory' => ['required', 'string'],
+        'directory' => ['required', 'string', 'regex:/[^.\/]/', 'not_regex:/\.\./'],
+        'text_font' => ['nullable', 'string'],
         'optimize_after_manipulation' => ['boolean'],
         'queue_optimization' => ['boolean'],
         'optimization_timeout' => ['required', 'integer', 'min:1'],
@@ -24,7 +25,7 @@ class Settings extends Model
         'optimizer_quality' => ['required', 'integer', 'between:0,100'],
         'binary_path' => ['nullable', 'string'],
         'watermark' => ['nullable', 'string'],
-        'watermark_position' => ['required', 'string'],
+        'watermark_position' => ['required', 'in:top-left,top,top-right,left,center,right,bottom-left,bottom,bottom-right'],
         'watermark_alpha' => ['required', 'integer', 'between:0,100'],
         'watermark_padding_x' => ['required', 'integer'],
         'watermark_padding_y' => ['required', 'integer'],
@@ -32,7 +33,7 @@ class Settings extends Model
         'watermark_width' => ['required', 'integer', 'min:0'],
         'watermark_height' => ['required', 'integer', 'min:0'],
         'watermark_size_unit' => ['required', 'in:pixel,percent'],
-        'watermark_fit' => ['required', 'in:contain,max,fill,stretch,crop,fill-max'],
+        'watermark_fit' => ['required', 'in:contain,max,fill,stretch,crop'],
     ];
 
     public function initSettingsData(): void
@@ -40,5 +41,10 @@ class Settings extends Model
         foreach (config('renatio.image::manipulations', []) as $key => $value) {
             $this->{$key} = $value;
         }
+    }
+
+    public static function option(string $key): mixed
+    {
+        return static::get($key, config("renatio.image::manipulations.$key"));
     }
 }

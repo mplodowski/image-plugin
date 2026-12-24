@@ -2,4 +2,6 @@
 
 namespace Renatio\Image\Tests;
 
-abstract class TestCase extends OctoberPestTestCase {}
+abstract class TestCase extends OctoberPestTestCase
+{
+}

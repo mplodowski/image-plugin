@@ -2,279 +2,472 @@
 
 namespace Renatio\Image\Classes;
 
+use GdImage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Imagick;
+use ImagickDraw;
 use InvalidArgumentException;
+use October\Rain\Database\Attach\File;
 use Renatio\Image\Jobs\OptimizeImageJob;
 use Renatio\Image\Models\Settings;
+use RuntimeException;
 use Spatie\Image\Enums\AlignPosition;
+use Spatie\Image\Enums\CropPosition;
 use Spatie\Image\Enums\Fit;
 use Spatie\Image\Enums\Unit;
 use Spatie\Image\Image;
-use Spatie\ImageOptimizer\OptimizerChain;
-use Spatie\ImageOptimizer\OptimizerChainFactory;
-use Spatie\ImageOptimizer\Optimizers\Jpegoptim;
+use Throwable;
 
 class ImageManipulation
 {
-    protected ?string $originalImagePath = null;
+    protected const MAX_DIMENSION = 10000;
 
-    protected ?string $newImagePath = null;
+    protected const ANIMATED_FORMATS = ['gif', 'webp'];
 
-    public function brightness(?string $path, int $brightness): ?string
+    public function __construct(
+        protected ImageCache $cache = new ImageCache,
+        protected ImageOptimizer $optimizer = new ImageOptimizer,
+    ) {
+    }
+
+    public function brightness(string|File|null $image, int $brightness): ?string
     {
         $this->validateRange($brightness, -100, 100, 'brightness');
 
-        return $this->handle($path, 'brightness', [$brightness]);
+        return $this->handle($image, 'brightness', [$brightness]);
     }
 
-    public function contrast(?string $path, float $level): ?string
+    public function contrast(string|File|null $image, float $level): ?string
     {
         $this->validateRange($level, -100, 100, 'contrast');
 
-        return $this->handle($path, 'contrast', [$level]);
+        return $this->handle($image, 'contrast', [$level]);
     }
 
-    public function gamma(?string $path, float $gamma): ?string
+    public function gamma(string|File|null $image, float $gamma): ?string
     {
         $this->validateRange($gamma, 0.1, 9.99, 'gamma');
 
-        return $this->handle($path, 'gamma', [$gamma]);
+        return $this->handle($image, 'gamma', [$gamma]);
     }
 
-    public function colorize(?string $path, int $red, int $green, int $blue): ?string
+    public function colorize(string|File|null $image, int $red, int $green, int $blue): ?string
     {
         $this->validateRange($red, -100, 100, 'red');
         $this->validateRange($green, -100, 100, 'green');
         $this->validateRange($blue, -100, 100, 'blue');
 
-        return $this->handle($path, 'colorize', [$red, $green, $blue]);
+        return $this->handle($image, 'colorize', [$red, $green, $blue]);
     }
 
-    public function blur(?string $path, int $blur): ?string
+    public function blur(string|File|null $image, int $blur): ?string
     {
         $this->validateRange($blur, 0, 100, 'blur');
 
-        return $this->handle($path, 'blur', [$blur]);
+        return $this->handle($image, 'blur', [$blur]);
     }
 
-    public function pixelate(?string $path, int $pixelate = 50): ?string
+    public function pixelate(string|File|null $image, int $pixelate = 50): ?string
     {
         $this->validateRange($pixelate, 1, 1000, 'pixelate');
 
-        return $this->handle($path, 'pixelate', [$pixelate]);
+        return $this->handle($image, 'pixelate', [$pixelate]);
     }
 
-    public function greyscale(?string $path): ?string
+    public function greyscale(string|File|null $image): ?string
     {
-        return $this->handle($path, 'greyscale');
+        return $this->handle($image, 'greyscale');
     }
 
-    public function sepia(?string $path): ?string
+    public function sepia(string|File|null $image): ?string
     {
-        return $this->handle($path, 'sepia');
+        return $this->handle($image, 'sepia');
     }
 
-    public function sharpen(?string $path, float $amount): ?string
+    public function sharpen(string|File|null $image, float $amount): ?string
     {
         $this->validateRange($amount, 0, 100, 'sharpen');
 
-        return $this->handle($path, 'sharpen', [$amount]);
+        return $this->handle($image, 'sharpen', [$amount]);
     }
 
-    public function watermark(?string $path, ?string $watermarkImage = null, array $options = []): ?string
+    public function fit(string|File|null $image, int $width, ?int $height = null, string $mode = 'contain'): ?string
     {
-        $watermarkImage ??= $this->getDefaultWatermarkPath();
+        $this->validateDimensions($width, $height);
 
-        return $this->handle($path, 'watermark', [$watermarkImage, ...$this->resolveWatermarkOptions($options)]);
+        $fit = Fit::tryFrom($mode) ?? $this->rejectValue('fit mode', $mode);
+
+        return $this->handle($image, 'fit', [$fit, $width, $height]);
     }
 
-    public function webp(?string $path): ?string
+    public function crop(string|File|null $image, int $width, int $height, string $position = 'center'): ?string
     {
-        return $this->handle($path, 'webp');
+        $this->validateDimensions($width, $height);
+
+        $cropPosition = CropPosition::tryFrom(Str::camel($position)) ?? $this->rejectValue('crop position', $position);
+
+        return $this->handle($image, 'crop', [$width, $height, $cropPosition]);
     }
 
-    public function optimize(?string $path): ?string
-    {
-        return $this->handle($path, 'optimize');
+    public function canvas(
+        string|File|null $image,
+        int $width,
+        int $height,
+        string $position = 'center',
+        string $color = '#ffffff',
+    ): ?string {
+        $this->validateDimensions($width, $height);
+
+        $alignPosition = AlignPosition::tryFrom($position) ?? $this->rejectValue('canvas position', $position);
+
+        return $this->handle($image, 'resizeCanvas', [$width, $height, $alignPosition, false, $color]);
     }
 
-    public function base64(?string $path, string $imageFormat = 'jpeg', bool $prefixWithFormat = true): ?string
+    public function background(string|File|null $image, string $color): ?string
     {
-        $image = $this->loadOriginalImage($path);
-
-        return $image?->base64($imageFormat, $prefixWithFormat);
+        return $this->handle($image, 'background', [$color]);
     }
 
-    public function getWidth(?string $path): ?int
+    /**
+     * @param  array{size?: int, color?: string, x?: int, y?: int, angle?: int, width?: int, font?: string}  $options
+     */
+    public function text(string|File|null $image, string $text, array $options = []): ?string
     {
-        return $this->loadOriginalImage($path)?->getWidth();
+        $size = (int) ($options['size'] ?? 48);
+
+        $this->validateRange($size, 1, 1000, 'text size');
+
+        $font = new SourceFile(
+            $options['font'] ?? (Settings::option('text_font') ?: config('renatio.image::manipulations.text_font')),
+        );
+
+        $arguments = [
+            'text' => $text,
+            'fontSize' => $size,
+            'color' => (string) ($options['color'] ?? 'ffffff'),
+            'x' => (int) ($options['x'] ?? 20),
+            'y' => (int) ($options['y'] ?? $size + 20),
+            'angle' => (int) ($options['angle'] ?? 0),
+            'width' => (int) ($options['width'] ?? 0),
+            'fontPath' => $font,
+        ];
+
+        return $this->handle($image, 'text', $arguments);
     }
 
-    public function getHeight(?string $path): ?int
-    {
-        return $this->loadOriginalImage($path)?->getHeight();
-    }
+    public function watermark(
+        string|File|null $image,
+        string|File|null $watermarkImage = null,
+        array $options = [],
+    ): ?string {
+        $arguments = $this->watermarkArguments($options);
 
-    public function getFileSize(?string $path): ?int
-    {
-        $this->setOriginalImagePath($path);
-
-        if (! $this->originalImageExists()) {
-            return null;
+        if ($arguments['alpha'] === 0) {
+            return (new SourceFile($image))->url();
         }
 
-        return filesize(base_path($this->originalImagePath));
+        $watermark = new SourceFile($watermarkImage ?? Settings::option('watermark'));
+
+        return $this->handle($image, 'watermark', [...$arguments, 'watermarkImage' => $watermark]);
     }
 
-    public function quality(?string $path, int $quality): ?string
+    public function webp(string|File|null $image): ?string
+    {
+        return $this->handle($image, 'format', ['webp']);
+    }
+
+    public function optimize(string|File|null $image): ?string
+    {
+        return $this->handle($image, 'optimize');
+    }
+
+    public function quality(string|File|null $image, int $quality): ?string
     {
         $this->validateRange($quality, 0, 100, 'quality');
 
-        return $this->handle($path, 'quality', [$quality]);
+        return $this->handle($image, 'quality', [$quality]);
     }
 
-    protected function handle(?string $path, string $manipulation, array $options = []): ?string
+    public function base64(
+        string|File|null $image,
+        string $imageFormat = 'jpeg',
+        bool $prefixWithFormat = true,
+    ): ?string {
+        return $this->read($image, fn (string $path) => $this->load($path)->base64($imageFormat, $prefixWithFormat));
+    }
+
+    public function getWidth(string|File|null $image): ?int
+    {
+        return $this->read($image, fn (string $path) => $this->load($path)->getWidth());
+    }
+
+    public function getHeight(string|File|null $image): ?int
+    {
+        return $this->read($image, fn (string $path) => $this->load($path)->getHeight());
+    }
+
+    public function getFileSize(string|File|null $image): ?int
+    {
+        return $this->read($image, fn (string $path) => filesize($path));
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $arguments  arguments of the Spatie\Image\Image method named by $manipulation
+     */
+    protected function handle(
+        string|File|null $image,
+        string $manipulation,
+        array $arguments = [],
+    ): ?string {
+        $source = new SourceFile($image);
+
+        try {
+            if (! $source->exists() || $source->isProtected()) {
+                return $source->url();
+            }
+
+            $extension = $manipulation === 'format' ? $arguments[0] : $source->extension();
+            $cacheKey = $this->replaceFiles($arguments, fn (SourceFile $file) => $file->fingerprint());
+            $fileName = $this->cache->fileName($source, $manipulation, $cacheKey, $extension);
+
+            if (! $this->cache->has($fileName)) {
+                $this->generate($source, $fileName, $manipulation, $arguments);
+            }
+
+            return $this->cache->url($fileName);
+        } catch (Throwable $e) {
+            $this->logFailure($manipulation, $source, $e->getMessage());
+
+            return $source->url();
+        }
+    }
+
+    protected function generate(SourceFile $source, string $fileName, string $manipulation, array $arguments): void
+    {
+        $optimizes = $manipulation === 'optimize' || Settings::option('optimize_after_manipulation');
+        $queues = Settings::option('queue_optimization');
+        $quality = $manipulation === 'quality' ? $arguments[0] : null;
+
+        $this->cache->store($fileName, function (string $path) use ($source, $manipulation, $arguments, $optimizes, $queues, $quality) {
+            $image = $this->load($source->path());
+
+            if (! in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), self::ANIMATED_FORMATS, true)) {
+                $this->keepFirstFrame($image);
+            }
+
+            $this->apply($image, $manipulation, $this->replaceFiles($arguments, fn (SourceFile $file) => $file->path()));
+
+            $image->save($path);
+
+            if ($optimizes && ! $queues) {
+                $this->runOptimizer($source, $path, $quality);
+            }
+        });
+
+        if ($optimizes && $queues) {
+            OptimizeImageJob::dispatch($this->cache->path($fileName), $quality);
+        }
+    }
+
+    /**
+     * A failing optimizer must not discard the image, or every request would generate it again.
+     */
+    protected function runOptimizer(SourceFile $source, string $path, ?int $quality): void
     {
         try {
-            $this->setOriginalImagePath($path);
-
-            if (! $this->originalImageExists()) {
-                return $path;
-            }
-
-            $this->newImagePath = $this->getNewFilePath($manipulation, $options);
-
-            if (file_exists($this->newImagePath)) {
-                return $this->getImageUrl();
-            }
-
-            $image = $this->getImage();
-
-            match ($manipulation) {
-                'brightness' => $image->brightness(...$options),
-                'contrast' => $image->contrast(...$options),
-                'gamma' => $image->gamma(...$options),
-                'colorize' => $image->colorize(...$options),
-                'blur' => $image->blur(...$options),
-                'pixelate' => $image->pixelate(...$options),
-                'greyscale' => $image->greyscale(),
-                'sepia' => $image->sepia(),
-                'sharpen' => $image->sharpen(...$options),
-                'watermark' => $image->watermark(...$options),
-                'optimize' => $image->optimize(),
-                'quality' => $image->quality(...$options),
-                'webp' => $image->format('webp'),
-            };
-
-            $image->save($this->newImagePath);
-
-            if ($this->shouldOptimizeAfterManipulation()) {
-                $this->dispatchOptimization($this->newImagePath);
-            }
-
-            return $this->getImageUrl();
-        } catch (\Exception $e) {
-            Log::error('Image manipulation failed', [
-                'manipulation' => $manipulation,
-                'path' => $path,
-                'error' => $e->getMessage(),
-            ]);
-
-            return $path;
+            $this->optimizer->optimize($path, $quality);
+        } catch (Throwable $e) {
+            $this->logFailure('optimize', $source, $e->getMessage());
         }
     }
 
-    protected function getNewFilePath(string $manipulation, array $options = []): string
+    /**
+     * Imagick writes an animation to other formats as one numbered file per frame.
+     */
+    protected function keepFirstFrame(Image $image): void
     {
-        $dirPath = $this->getManipulationsDirectory();
+        $frames = $image->image();
 
-        if (! is_dir($dirPath)) {
-            mkdir($dirPath, 0755, true);
+        while ($frames instanceof Imagick && $frames->getNumberImages() > 1) {
+            $frames->setLastIterator();
+            $frames->removeImage();
+        }
+    }
+
+    protected function apply(Image $image, string $manipulation, array $arguments): void
+    {
+        if (! in_array($manipulation, ['optimize', 'quality', 'format'], true)) {
+            $this->prepareGdImage($image, blend: $manipulation === 'text');
         }
 
-        $info = pathinfo($this->originalImagePath);
-
-        $extension = $manipulation === 'webp' ? 'webp' : $info['extension'];
-        $hash = $this->getFileHash($manipulation, $options);
-
-        return $dirPath.$this->buildFileName($this->getOriginalName($info), $hash, $extension);
+        match ($manipulation) {
+            'optimize' => null,
+            'fit' => $image->fit(...$this->fitArguments($image, ...$arguments)),
+            'text' => $this->drawText($image, $this->textArguments($image, $arguments)),
+            default => $image->$manipulation(...$arguments),
+        };
     }
 
-    protected function getOriginalName(array $info): string
+    protected function fitArguments(Image $image, Fit $fit, int $width, ?int $height): array
     {
-        if ($this->normalizeDirectory($info['dirname']) !== $this->normalizeDirectory($this->getManipulationsDirectory())) {
-            return $info['filename'];
+        if ($height !== null) {
+            return [$fit, $width, $height];
         }
 
-        return preg_replace('/(^|-)[0-9a-f]{32}(-[0-9a-f]{32})*$/', '', $info['filename']);
+        if (in_array($fit, [Fit::Max, Fit::Fill], true)) {
+            $width = min($width, $image->getWidth());
+        }
+
+        $ratio = $image->getHeight() / $image->getWidth();
+        $width = min($width, max(1, (int) round(self::MAX_DIMENSION / $ratio)));
+        $height = min(self::MAX_DIMENSION, max(1, (int) round($width * $ratio)));
+
+        return [Fit::Stretch, $width, $height];
     }
 
-    protected function normalizeDirectory(string $directory): string
+    /**
+     * GD cannot draw a color missing from the palette of an indexed image, and without blending it cuts transparent
+     * outlines around the letters.
+     */
+    protected function prepareGdImage(Image $image, bool $blend): void
     {
-        $path = base_path(preg_replace('#^(\./)+#', '', trim($directory, '/')));
-
-        return realpath($path) ?: rtrim($path, '/');
+        if ($image->image() instanceof GdImage) {
+            imagepalettetotruecolor($image->image());
+            imagealphablending($image->image(), $blend);
+        }
     }
 
-    protected function buildFileName(string $originalName, string $hash, string $extension): string
+    /**
+     * GD takes the font size in points and rotates counter-clockwise, unlike Imagick.
+     */
+    protected function textArguments(Image $image, array $arguments): array
     {
-        $name = rtrim(Str::substr(Str::slug($originalName), 0, 100), '-');
+        if ($image->image() instanceof GdImage) {
+            $arguments['fontSize'] = max(1, (int) round($arguments['fontSize'] * 0.75));
+            $arguments['angle'] = -$arguments['angle'];
+        }
 
-        return ($name === '' ? $hash : "$name-$hash").".$extension";
+        if ($arguments['width'] > 0) {
+            $arguments['text'] = $this->wrapText($image, $arguments);
+        }
+
+        return [...$arguments, 'width' => 0];
     }
 
-    protected function getImage(): Image
+    /**
+     * Image::text() draws only on the current frame of an animation.
+     */
+    protected function drawText(Image $image, array $arguments): void
     {
-        return Image::load(base_path($this->originalImagePath));
+        $frames = $image->image() instanceof Imagick ? $image->image() : [$image];
+
+        foreach ($frames as $ignored) {
+            $image->text(...$arguments);
+        }
     }
 
-    protected function loadOriginalImage(?string $path): ?Image
+    /**
+     * Image::text() wraps every word that follows one wider than the limit and starts the text with a space.
+     */
+    protected function wrapText(Image $image, array $arguments): string
     {
-        $this->setOriginalImagePath($path);
+        $lines = [];
 
-        if (! $this->originalImageExists()) {
+        foreach (explode("\n", $arguments['text']) as $paragraph) {
+            $words = explode(' ', $paragraph);
+            $line = array_shift($words);
+
+            foreach ($words as $word) {
+                if ($this->textWidth($image, "$line $word", $arguments) > $arguments['width']) {
+                    $lines[] = $line;
+                    $line = $word;
+                } else {
+                    $line .= " $word";
+                }
+            }
+
+            $lines[] = $line;
+        }
+
+        return implode("\n", $lines);
+    }
+
+    protected function textWidth(Image $image, string $text, array $arguments): float
+    {
+        if ($image->image() instanceof GdImage) {
+            $box = imagettfbbox($arguments['fontSize'], 0, $arguments['fontPath'], $text);
+
+            return $box[2] - $box[0];
+        }
+
+        $draw = new ImagickDraw;
+        $draw->setFont($arguments['fontPath']);
+        $draw->setFontSize($arguments['fontSize']);
+
+        return $image->image()->queryFontMetrics($draw, $text)['textWidth'];
+    }
+
+    /**
+     * @param  callable(SourceFile): ?string  $replace
+     */
+    protected function replaceFiles(array $arguments, callable $replace): array
+    {
+        return array_map(function (mixed $argument) use ($replace) {
+            if (! $argument instanceof SourceFile) {
+                return $argument;
+            }
+
+            if (! $argument->exists()) {
+                throw new RuntimeException("File not found: {$argument->url()}");
+            }
+
+            return $replace($argument);
+        }, $arguments);
+    }
+
+    protected function load(string $path): Image
+    {
+        return Image::load($path);
+    }
+
+    protected function read(string|File|null $image, callable $read): mixed
+    {
+        $source = new SourceFile($image);
+
+        try {
+            return $source->exists() ? $read($source->path()) : null;
+        } catch (Throwable $e) {
+            $this->logFailure('read', $source, $e->getMessage());
+
             return null;
         }
-
-        return $this->getImage();
     }
 
-    protected function getImageUrl(): string
+    protected function watermarkArguments(array $options): array
     {
-        return asset($this->newImagePath);
+        $option = fn (string $key) => $options[$key] ?? Settings::option("watermark_$key");
+        $sizeUnit = Unit::tryFrom((string) $option('size_unit')) ?? Unit::Pixel;
+        $fit = Fit::tryFrom((string) $option('fit')) ?? Fit::Contain;
+
+        return [
+            'position' => AlignPosition::tryFrom((string) $option('position')) ?? AlignPosition::BottomRight,
+            'paddingX' => (int) $option('padding_x'),
+            'paddingY' => (int) $option('padding_y'),
+            'paddingUnit' => Unit::tryFrom((string) $option('padding_unit')) ?? Unit::Pixel,
+            'width' => (int) $option('width'),
+            'widthUnit' => $sizeUnit,
+            'height' => (int) $option('height'),
+            'heightUnit' => $sizeUnit,
+            'fit' => $fit === Fit::FillMax ? Fit::Contain : $fit,
+            'alpha' => (int) $option('alpha'),
+        ];
     }
 
-    protected function getFileHash(string $manipulation, array $options = []): string
+    protected function validateDimensions(int $width, ?int $height): void
     {
-        return md5($this->buildCacheKey(
-            $this->originalImagePath,
-            $manipulation,
-            $options,
-            filemtime(base_path($this->originalImagePath)),
-        ));
-    }
-
-    protected function buildCacheKey(string $path, string $manipulation, array $options, int $modifiedAt): string
-    {
-        $serialized = array_map(
-            fn ($option) => $option instanceof \BackedEnum ? $option->value : $option,
-            $options,
-        );
-
-        return $path.'|'.$manipulation.'|'.implode('|', $serialized).'|'.$modifiedAt;
-    }
-
-    protected function setOriginalImagePath(?string $path): void
-    {
-        $urlPath = $path ? parse_url($path, PHP_URL_PATH) : null;
-
-        $this->originalImagePath = $urlPath ? rawurldecode($urlPath) : null;
-    }
-
-    protected function originalImageExists(): bool
-    {
-        return $this->originalImagePath && file_exists(base_path($this->originalImagePath));
+        $this->validateRange($width, 1, self::MAX_DIMENSION, 'width');
+        $this->validateRange($height ?? 1, 1, self::MAX_DIMENSION, 'height');
     }
 
     protected function validateRange(int|float $value, int|float $min, int|float $max, string $parameter): void
@@ -286,130 +479,17 @@ class ImageManipulation
         }
     }
 
-    public function clearCache(): int
+    protected function rejectValue(string $parameter, string $value): never
     {
-        $directory = base_path($this->getManipulationsDirectory());
-
-        if (! is_dir($directory)) {
-            return 0;
-        }
-
-        $removed = 0;
-
-        foreach (new \FilesystemIterator($directory) as $file) {
-            if ($file->isFile() && unlink($file->getPathname())) {
-                $removed++;
-            }
-        }
-
-        return $removed;
+        throw new InvalidArgumentException("The $parameter is not supported. Given: $value");
     }
 
-    protected function setting(string $key): mixed
+    protected function logFailure(string $manipulation, SourceFile $file, string $error): void
     {
-        return Settings::get($key, config("renatio.image::manipulations.$key"));
-    }
-
-    protected function getManipulationsDirectory(): string
-    {
-        return rtrim((string) $this->setting('directory'), '/').'/';
-    }
-
-    protected function getDefaultWatermarkPath(): string
-    {
-        return (string) $this->setting('watermark');
-    }
-
-    protected function resolveWatermarkOptions(array $overrides): array
-    {
-        $position = AlignPosition::tryFrom((string) ($overrides['position'] ?? $this->setting('watermark_position'))) ?? AlignPosition::BottomRight;
-        $paddingUnit = Unit::tryFrom((string) ($overrides['padding_unit'] ?? $this->setting('watermark_padding_unit'))) ?? Unit::Pixel;
-        $sizeUnit = Unit::tryFrom((string) ($overrides['size_unit'] ?? $this->setting('watermark_size_unit'))) ?? Unit::Pixel;
-        $fit = Fit::tryFrom((string) ($overrides['fit'] ?? $this->setting('watermark_fit'))) ?? Fit::Contain;
-
-        return [
-            $position,
-            (int) ($overrides['padding_x'] ?? $this->setting('watermark_padding_x')),
-            (int) ($overrides['padding_y'] ?? $this->setting('watermark_padding_y')),
-            $paddingUnit,
-            (int) ($overrides['width'] ?? $this->setting('watermark_width')),
-            $sizeUnit,
-            (int) ($overrides['height'] ?? $this->setting('watermark_height')),
-            $sizeUnit,
-            $fit,
-            (int) ($overrides['alpha'] ?? $this->setting('watermark_alpha')),
-        ];
-    }
-
-    protected function shouldOptimizeAfterManipulation(): bool
-    {
-        return (bool) $this->setting('optimize_after_manipulation');
-    }
-
-    protected function getOptimizationTimeout(): int
-    {
-        return (int) $this->setting('optimization_timeout');
-    }
-
-    protected function shouldStripMetadata(): bool
-    {
-        return (bool) $this->setting('strip_metadata');
-    }
-
-    protected function getOptimizerQuality(): int
-    {
-        return (int) $this->setting('optimizer_quality');
-    }
-
-    protected function getBinaryPath(): ?string
-    {
-        $value = $this->setting('binary_path');
-
-        return $value !== null && $value !== '' ? (string) $value : null;
-    }
-
-    protected function shouldQueueOptimization(): bool
-    {
-        return (bool) $this->setting('queue_optimization');
-    }
-
-    protected function dispatchOptimization(string $imagePath): void
-    {
-        if ($this->shouldQueueOptimization()) {
-            OptimizeImageJob::dispatch($imagePath);
-
-            return;
-        }
-
-        $this->runOptimizer($imagePath);
-    }
-
-    public function runOptimizer(string $imagePath): void
-    {
-        $this->buildOptimizerChain()->optimize($imagePath);
-    }
-
-    protected function buildOptimizerChain(): OptimizerChain
-    {
-        $chain = OptimizerChainFactory::create(['quality' => $this->getOptimizerQuality()])
-            ->setTimeout($this->getOptimizationTimeout());
-
-        $binaryPath = $this->getBinaryPath();
-        $stripMetadata = $this->shouldStripMetadata();
-
-        foreach ($chain->getOptimizers() as $optimizer) {
-            if ($binaryPath) {
-                $optimizer->setBinaryPath($binaryPath);
-            }
-
-            if (! $stripMetadata && $optimizer instanceof Jpegoptim) {
-                $optimizer->setOptions(array_values(array_filter(
-                    $optimizer->options,
-                    fn (string $option) => $option !== '--strip-all',
-                )));
-            }
-        }
-
-        return $chain;
+        Log::error('Image manipulation failed', [
+            'manipulation' => $manipulation,
+            'path' => $file->url(),
+            'error' => $error,
+        ]);
     }
 }
