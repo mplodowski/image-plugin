@@ -55,6 +55,7 @@ from [www.flaticon.com](https://www.flaticon.com/).
 * October CMS 4.0 or higher
 * PHP 8.2 or higher
 * Imagick or GD extension (Imagick is used when both are installed)
+* Imagick for animated GIFs; `canvas`, `background` and `fit` with `fill`, `fill-max` or `crop` keep only one frame
 
 ## Installation
 
@@ -173,16 +174,16 @@ one of those listed for `crop`; the defaults are `center` and `#ffffff`.
 
 | Option | Default | |
 | --- | --- | --- |
-| `size` | 48 | Font size |
+| `size` | 48 | Font size in pixels |
 | `color` | `ffffff` | |
 | `x` | 20 | Left edge of the text |
 | `y` | `size` + 20 | Baseline of the first line, not its top |
 | `width` | 0 | Wraps the text to this width; 0 does not wrap |
-| `angle` | 0 | Degrees: clockwise with Imagick, counter-clockwise with GD |
+| `angle` | 0 | Clockwise rotation in degrees |
 | `font` | from the settings | TTF or OTF file |
 
-The size is in pixels with Imagick and in points with GD, where the text is about a third larger. The plugin ships
-[Inter](https://rsms.me/inter/) Bold, licensed under the [SIL Open Font License](assets/fonts/inter/OFL.txt).
+The plugin ships [Inter](https://rsms.me/inter/) Bold, licensed under the
+[SIL Open Font License](assets/fonts/inter/OFL.txt).
 
 ### Watermark
 

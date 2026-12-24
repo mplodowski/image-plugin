@@ -5,13 +5,14 @@ namespace Renatio\Image\Classes;
 use GdImage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Imagick;
+use ImagickDraw;
 use InvalidArgumentException;
 use October\Rain\Database\Attach\File;
 use Renatio\Image\Jobs\OptimizeImageJob;
 use Renatio\Image\Models\Settings;
 use RuntimeException;
 use Spatie\Image\Enums\AlignPosition;
-use Spatie\Image\Enums\Constraint;
 use Spatie\Image\Enums\CropPosition;
 use Spatie\Image\Enums\Fit;
 use Spatie\Image\Enums\Unit;
@@ -94,10 +95,6 @@ class ImageManipulation
         $this->validateDimensions($width, $height);
 
         $fit = Fit::tryFrom($mode) ?? $this->rejectValue('fit mode', $mode);
-
-        if ($height === null) {
-            return $this->handle($image, 'width', [$width, $this->widthConstraints($fit)]);
-        }
 
         return $this->handle($image, 'fit', [$fit, $width, $height]);
     }
@@ -273,9 +270,25 @@ class ImageManipulation
 
         match ($manipulation) {
             'optimize' => null,
-            'text' => $image->text(...$this->wrapText($image, $arguments)),
+            'fit' => $image->fit(...$this->fitArguments($image, ...$arguments)),
+            'text' => $this->drawText($image, $this->textArguments($image, $arguments)),
             default => $image->$manipulation(...$arguments),
         };
+    }
+
+    protected function fitArguments(Image $image, Fit $fit, int $width, ?int $height): array
+    {
+        if ($height !== null) {
+            return [$fit, $width, $height];
+        }
+
+        if (in_array($fit, [Fit::Max, Fit::Fill], true)) {
+            $width = min($width, $image->getWidth());
+        }
+
+        $height = (int) round($width * $image->getHeight() / $image->getWidth());
+
+        return [Fit::Stretch, $width, max(1, $height)];
     }
 
     /**
@@ -291,21 +304,73 @@ class ImageManipulation
     }
 
     /**
-     * Image::text() would start the wrapped text with a space or an empty line.
+     * GD takes the font size in points and rotates counter-clockwise, unlike Imagick.
      */
-    protected function wrapText(Image $image, array $arguments): array
+    protected function textArguments(Image $image, array $arguments): array
     {
+        if ($image->image() instanceof GdImage) {
+            $arguments['fontSize'] = max(1, (int) round($arguments['fontSize'] * 0.75));
+            $arguments['angle'] = -$arguments['angle'];
+        }
+
         if ($arguments['width'] > 0) {
-            $arguments['text'] = ltrim($image->wrapText(
-                $arguments['text'],
-                $arguments['fontSize'],
-                $arguments['fontPath'],
-                $arguments['angle'],
-                $arguments['width'],
-            ));
+            $arguments['text'] = $this->wrapText($image, $arguments);
         }
 
         return [...$arguments, 'width' => 0];
+    }
+
+    /**
+     * Image::text() draws only on the current frame of an animation.
+     */
+    protected function drawText(Image $image, array $arguments): void
+    {
+        $frames = $image->image() instanceof Imagick ? $image->image() : [$image];
+
+        foreach ($frames as $ignored) {
+            $image->text(...$arguments);
+        }
+    }
+
+    /**
+     * Image::text() wraps every word that follows one wider than the limit and starts the text with a space.
+     */
+    protected function wrapText(Image $image, array $arguments): string
+    {
+        $lines = [];
+
+        foreach (explode("\n", $arguments['text']) as $paragraph) {
+            $words = explode(' ', $paragraph);
+            $line = array_shift($words);
+
+            foreach ($words as $word) {
+                if ($this->textWidth($image, "$line $word", $arguments) > $arguments['width']) {
+                    $lines[] = $line;
+                    $line = $word;
+                } else {
+                    $line .= " $word";
+                }
+            }
+
+            $lines[] = $line;
+        }
+
+        return implode("\n", $lines);
+    }
+
+    protected function textWidth(Image $image, string $text, array $arguments): float
+    {
+        if ($image->image() instanceof GdImage) {
+            $box = imagettfbbox($arguments['fontSize'], 0, $arguments['fontPath'], $text);
+
+            return $box[2] - $box[0];
+        }
+
+        $draw = new ImagickDraw;
+        $draw->setFont($arguments['fontPath']);
+        $draw->setFontSize($arguments['fontSize']);
+
+        return $image->image()->queryFontMetrics($draw, $text)['textWidth'];
     }
 
     /**
@@ -362,16 +427,6 @@ class ImageManipulation
             'fit' => $fit === Fit::FillMax ? Fit::Contain : $fit,
             'alpha' => (int) $option('alpha'),
         ];
-    }
-
-    /**
-     * @return array<int, Constraint>
-     */
-    protected function widthConstraints(Fit $fit): array
-    {
-        return in_array($fit, [Fit::Max, Fit::Fill], true)
-            ? [Constraint::PreserveAspectRatio, Constraint::DoNotUpsize]
-            : [Constraint::PreserveAspectRatio];
     }
 
     protected function validateDimensions(int $width, ?int $height): void

@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Str;
+use Renatio\Image\Classes\ImageCache;
 use Renatio\Image\Classes\ImageManipulation;
 use Renatio\Image\Classes\ImageOptimizer;
 use Renatio\Image\Jobs\OptimizeImageJob;
@@ -46,6 +48,31 @@ function firstTextColumn(string $url, int $top, int $bottom): ?int
     return null;
 }
 
+function pixelHash(string $url): string
+{
+    ob_start();
+    imagegd(imagecreatefrompng(cachedPath($url)));
+
+    return md5(ob_get_clean());
+}
+
+function textBox(string $url): array
+{
+    $image = imagecreatefrompng(cachedPath($url));
+    $columns = $rows = [];
+
+    foreach (range(0, imagesx($image) - 1) as $x) {
+        foreach (range(0, imagesy($image) - 1) as $y) {
+            if ((imagecolorat($image, $x, $y) & 0xFF) > 128) {
+                $columns[] = $x;
+                $rows[] = $y;
+            }
+        }
+    }
+
+    return [min($columns), max($columns), min($rows), max($rows)];
+}
+
 describe('filters', function () {
     it('writes a readable image of the expected size', function (string $method, array $arguments, array $size) {
         $url = (new ImageManipulation)->$method(createImage('photo.jpg'), ...$arguments);
@@ -69,6 +96,7 @@ describe('filters', function () {
         'fit never enlarging by width' => ['fit', [400, null, 'max'], [200, 100]],
         'fit stretch by width' => ['fit', [100, null, 'stretch'], [100, 50]],
         'fit fill-max by width' => ['fit', [400, null, 'fill-max'], [400, 200]],
+        'fit fill-max' => ['fit', [400, 400, 'fill-max'], [400, 400]],
         'fit crop' => ['fit', [60, 60, 'crop'], [60, 60]],
         'crop' => ['crop', [50, 40, 'top-left'], [50, 40]],
         'canvas' => ['canvas', [300, 300, 'center', '#000000'], [300, 300]],
@@ -116,6 +144,65 @@ describe('filters', function () {
         'Imagick' => fn () => new ImageManipulation,
         'GD' => fn () => gdManipulation(),
     ]);
+
+    it('scales a very wide image by width', function (string $fit) {
+        $url = (new ImageManipulation)->fit(createImage('line.png', 2000, 1), 100, null, $fit);
+
+        expect(array_slice(getimagesize(cachedPath($url)), 0, 2))->toBe([100, 1]);
+    })->with(['contain', 'max', 'crop']);
+
+    it('wraps only the words that do not fit', function (ImageManipulation $manipulation) {
+        $image = createImage('photo.png', 300, 300, [0, 0, 0]);
+        $options = ['size' => 20, 'x' => 0, 'y' => 40];
+
+        $wrapped = $manipulation->text($image, 'HHHHHHHHHHHH HH HH HHHHHH', [...$options, 'width' => 100]);
+        $expected = $manipulation->text($image, "HHHHHHHHHHHH\nHH HH\nHHHHHH", $options);
+
+        expect(pixelHash($wrapped))->toBe(pixelHash($expected));
+    })->with([
+        'Imagick' => fn () => new ImageManipulation,
+        'GD' => fn () => gdManipulation(),
+    ]);
+
+    it('draws text on every frame of an animation', function () {
+        $animation = new Imagick;
+
+        foreach (['red', 'green', 'blue'] as $color) {
+            $frame = new Imagick;
+            $frame->newImage(200, 100, $color);
+            $frame->setImageFormat('gif');
+            $animation->addImage($frame);
+        }
+
+        $animation->writeImages(sandbox('source/animation.gif'), true);
+        $image = Str::after(sandbox('source/animation.gif'), base_path() . '/');
+
+        $result = new Imagick(cachedPath((new ImageManipulation)->text($image, 'HH')));
+        $colors = [];
+
+        foreach ($result->coalesceImages() as $frame) {
+            $colors[] = $frame->getImageColors();
+        }
+
+        expect($colors)->toHaveCount(3)->each->toBeGreaterThan(1);
+    })->skip(! extension_loaded('imagick'), 'GD does not support animations.');
+
+    it('draws the same text with GD and Imagick', function (array $options) {
+        $image = createImage('photo.png', 300, 300, [0, 0, 0]);
+        $options += ['size' => 40, 'x' => 100, 'y' => 120];
+
+        $gd = textBox(gdManipulation()->text($image, 'HH HH', $options));
+        (new ImageCache)->clear();
+        $imagick = textBox((new ImageManipulation)->text($image, 'HH HH', $options));
+
+        foreach ($gd as $side => $position) {
+            expect($position)->toEqualWithDelta($imagick[$side], 3);
+        }
+    })->with([
+        'horizontal' => [[]],
+        'rotated' => [['angle' => 45]],
+        'rotated and wrapped' => [['angle' => 45, 'width' => 80]],
+    ])->skip(! extension_loaded('imagick'), 'Compares both drivers.');
 
     it('keeps an opaque image opaque when GD draws text on it', function () {
         $url = gdManipulation()->text(createImage('photo.png'), 'WAVE', ['size' => 40, 'x' => 5, 'y' => 60]);
